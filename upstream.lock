@@ -313,6 +313,26 @@
         "end": "## What the Implementer Claims"
       },
       "sha256": "a20f807fd23875f7ee52c389ec82ed69a512087bdf3ba184cbfeed661275fe41"
+    },
+    "no-prose": {
+      "source": "pstack",
+      "path": "skills/no-prose/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "## 1. Inventory and classify",
+        "end": "## 2. Enforce first"
+      },
+      "sha256": "b5100c89f18e143873ef34291bf8485755f06455155d0f432e7bc672e3dd743e"
+    },
+    "eval": {
+      "source": "pstack",
+      "path": "skills/poteto-mode/playbooks/eval.md",
+      "selector": {
+        "version": 1,
+        "start": "**Non-negotiables for blinding:**",
+        "end": "4. **Spawn N"
+      },
+      "sha256": "8f0f3e1543b38ce3682db3f220ee5a715975ad490175afd971f1ca0565e40916"
     }
   },
   "principles": "2bea017e81863fc19a7c9198e73bdaf3da8a60a456d66cc5f3c0d14368a738b3"

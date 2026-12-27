@@ -1,8 +1,122 @@
 # DeliveryKit
 
-DeliveryKit 以 pstack 的工程理念为基础，按需融合 Superpowers 的需求探索与实施规划能力，以及 Matt Skills 的领域建模与业务规格审核能力。你可以在不同的 AI 编程工具（如 Codex、Qoder）中用同一套流程做方案、改代码、审核和复盘。
+DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念为基础，按需引入 [Superpowers](https://github.com/obra/superpowers) 的需求探索和实施规划方法，以及 [Matt Skills](https://github.com/mattpocock/skills) 的领域建模和业务规格审核方法。你可以在 Codex、Qoder 等 AI 编程工具中沿用同一套流程做方案、改代码、审核和复盘。
 
-换机器时可以同步工作流和个人偏好。项目规则、操作权限和日志访问范围以当前环境为准。
+换机器时可同步工作流和个人偏好。项目规则、操作权限和日志访问范围以当前环境为准。
+
+[首次安装](#新机器开始使用) · [常用指令](#日常使用) · [流程图](docs/playbooks.md) · [CR 快捷指令](#当前分支快捷指令) · [分批验收](#分批交付) · [中途纠偏](#任务中途纠偏) · [复盘](#从复盘到修复) · [规则审计](#规则审计和效果评估)
+
+## 日常使用
+
+在要开发的项目里打开对话，直接发送下面的指令。Codex 用 `$delivery-mode`，Qoder 用 `/delivery-mode`。尚未安装时，也可以在对话中指定[主入口文件](skills/delivery-mode/SKILL.md)。
+
+**想审当前分支？** 只看结论用 `cr`，希望 AI 同时修复并复验用 `cr-fix`。[查看完整写法](#当前分支快捷指令)。
+
+### 从想法到交付
+
+除了快捷指令，直接说目标、范围和限制即可。下面以“订单金额看不懂”为例，按当前阶段选一行发送。在 Qoder 中把开头的 `$` 换成 `/`。
+
+| 我想做什么 | 可以直接发送 |
+|---|---|
+| 了解现状 | `$delivery-mode 梳理订单金额从计算到页面展示的流程，先不改文件。` |
+| 一起想方案 | `$delivery-mode 用户看不懂订单金额。帮我找原因，比较可选方案并给出推荐，先不实施。` |
+| 审核已有方案 | `$delivery-mode 审核这份方案，检查能否解决用户的问题、遗漏了哪些场景、有哪些地方需要实施者猜测。` |
+| 拆分实施计划 | `$delivery-mode 把方案拆成可独立验收的批次，列出每批做什么、不做什么、怎么验证。` |
+| 开始实施 | `$delivery-mode 方案确认，开始实施 B1。允许修改本批代码、测试和相关文档，完成验证，不推送。` |
+| 恢复上次进度 | `$delivery-mode 根据方案和交接记录，告诉我已完成什么、还缺哪些证据、下一步做什么。先不修改。` |
+| 提交前检查 | `$delivery-mode 核对准备提交的改动、测试结果和未解决的问题，先不提交或推送。` |
+
+**设计完成后会停下。** 只说“方案通过”不会开始实施。需要开工时，明确说“方案确认，开始实施”，并说明范围。换会话后可沿用有出处且前提未变的业务决定，操作授权需重新确认。
+
+## 当前分支快捷指令
+
+| 目标 | Codex | Qoder |
+|---|---|---|
+| 只审核，核实问题后给结论 | `$delivery-mode cr` | `/delivery-mode cr` |
+| 审核、修复值得处理的问题并复验 | `$delivery-mode cr-fix` | `/delivery-mode cr-fix` |
+
+**同一会话已显式启用 `delivery-mode` 后，直接发短指令即可。** 想修复可以直接发 `cr-fix`。也可以先发 `cr` 看结果，再发 `cr-fix`，仍有效的审核证据会复用。
+
+| 想限定的范围 | 同一会话短指令 | 新会话完整示例 |
+|---|---|---|
+| 与 `develop` 比较，只审核 | `cr develop` | `$delivery-mode cr develop` |
+| 与 `develop` 比较，修复并复验 | `cr-fix develop` | `$delivery-mode cr-fix develop` |
+| 只验收 B1 | `cr --batch B1` | `$delivery-mode cr --batch B1` |
+| 与 `develop` 比较，只修 B1 | `cr-fix develop --batch B1` | `$delivery-mode cr-fix develop --batch B1` |
+| 只读核对整套方案及集成结果 | `cr --all` | `$delivery-mode cr --all` |
+
+将 `develop` 换成目标分支，`B1` 换成计划里的批次编号。省略分支时，优先查已核实的 PR 目标、同一交付的决定或交接记录，再查项目约定。仍无法确定时才询问。
+
+**会改哪些东西？**
+
+- `cr` 不改项目文件。主审可运行确认安全的离线单测、编译、类型检查和只检查的 Lint，仅在隔离或独立输出目录产生常规产物。副作用不明时只做静态核实。
+- `cr-fix` 只修已证实、值得修且在授权范围内的问题，可修改必要测试和文档，也可按项目规范做本地检查点提交。遇到新业务取舍时暂停相关修改。
+- 两者都不授权派工、推送、创建 PR、合并或部署。“提 CR 合并到 develop”是单独的交付请求，受项目 Git 约定和[授权表](skills/delivery-mode/gates.md)约束。
+
+### 分批交付
+
+已明确本次只做 B1 时，直接用 `cr` 或 `cr-fix` 即可。**批次限定验收和修复范围，实际变更仍全部检查。** 例如，B1 只承诺金额计算，B2 才做页面展示。B1 审核不会把缺少新页面当成缺陷，但仍会检查改动是否破坏旧页面。
+
+批次归属不明时先核实，不修争议项。`--batch` 与 `--all` 不能同时用。`--all` 只用于 `cr`，不支持 `cr-fix --all`。详见[分批验收示例](docs/design.md#分批验收与范围控制)。
+
+## 选择审核范围
+
+分支快捷指令默认审核从合并基线到 HEAD 的改动，未提交项单列。要审工作区、核实已有意见或限制验证方式，直接说明范围。
+
+| 场景 | 可以直接发送 |
+|---|---|
+| 只审尚未提交的改动 | `$delivery-mode 只审核当前工作区的已暂存、未暂存和未跟踪改动，不修复。` |
+| 只看代码，不跑验证 | `$delivery-mode 静态审核当前分支相对 develop 的改动，不运行测试、构建或 Lint，不修改文件。` |
+| 核实别人提出的 CR 意见 | `$delivery-mode 只核实下面这些 CR 意见，区分误报、值得修和可延期的问题，先不修改。` |
+| 只复验上轮修复 | `$delivery-mode 复验上轮修复，检查原问题是否消失、是否引入新问题。` |
+
+审核分别核对业务目标和工程规范。发现方案、实现或测试不一致时，先判断应改哪一方。详见[双向核实规则](skills/delivery-mode/playbooks/review-deviation.md)、[架构判断](skills/delivery-mode/architecture.md)和[审核范围与证据复用](docs/review-scope.md)。
+
+### 任务中途纠偏
+
+已启用 `delivery-mode` 时，可直接发送[原则别名](skills/delivery-mode/principles.md)。这会让 AI 重新检查当前判断，不会扩大权限或重置评审轮次。
+
+| 遇到的情况 | 发送 | AI 会重新检查什么 |
+|---|---|---|
+| 同一个问题反复修不好 | `premise` | 几次修复是否依赖同一个错误前提 |
+| 简单改动越做越复杂 | `subtract` | 能否先删除过时逻辑，减少新增代码 |
+| 两个方案听起来都合理 | `experience` | 用相同输入比较用户实际看到的结果 |
+
+## 从复盘到修复
+
+`automate-delivery` 用 `reflect` 筛选经验，用 `correct` 分析重复问题。单任务复盘、跨会话复盘和规则审计都会列出**全部有效建议**，按改进价值分级，不设数量上限。
+
+| 改进价值 | 例子 | 建议 |
+|---|---|---|
+| 高 | 漏审、越权、反复返工造成交付错误 | 优先处理，即使只发生一次也要看后果 |
+| 中 | 跨会话反复询问已定事项、重复验证同一证据 | 建议实施 |
+| 低 | 精简少量重复措辞 | 可暂缓，仍会列出 |
+
+每项都有编号、理由和预期收益。想了解细节，可以说“展开第 3 项的证据和验收方法”。已有机制能解决或暂不建议改的事项会合并说明，尚未证实的重大风险会单列。
+
+```text
+$automate-delivery 复盘这次任务，找出反复返修的原因，只给建议，不改文件。
+```
+
+确认要采纳第一项后，再明确允许修改的范围。
+
+```text
+$delivery-mode 采纳候选 1，允许修改对应模块和回归测试。用历史反例和合法样本验证，不推送。
+```
+
+[实施剧本](skills/delivery-mode/playbooks/implement.md)按需读取 `correct` 和 `correct-proof`，无需另装命令。缺少历史案例时，报告会标明哪些结论尚未验证。合成样本不能替代历史证据。
+
+## 规则审计和效果评估
+
+在 Codex 用以下指令，Qoder 把 `$` 换成 `/`。它们是技能委托，日常开发和普通复盘不会自动执行。
+
+| 指令 | 用途 |
+|---|---|
+| `$automate-delivery audit` | 检查 DeliveryKit 自有规则的重复、冲突、加载成本和可用代码替代的约束 |
+| `$automate-delivery audit delivery-mode` | 限定交付技能及共用说明，也可指定 `automate-delivery` |
+| `$automate-delivery eval` | 对照原规则评估审计候选，缺少独立回放时标明未证 |
+
+这两个入口不读取会话日志。审计按[改进价值](#从复盘到修复)列出全部有效建议，采纳另行授权。只想看文件大小、重复句位置和失效链接时，在仓库根目录执行 `python3 -I -B tools/rule_audit.py`。脚本只提供线索，语义裁决由[规则审计](skills/automate-delivery/rules.md)完成。
 
 ## 新机器开始使用
 
@@ -18,7 +132,7 @@ python3 -I -B tools/bootstrap.py
 - 只装到 Qoder 专用目录加 `--host qoder`。
 - 在 macOS 上也可双击 `Install-DeliveryKit.command`。
 
-| 日常目标 | 命令 |
+| 维护任务 | 在 DeliveryKit 根目录执行 |
 |---|---|
 | 检查环境 | `python3 -I -B tools/bootstrap.py doctor` |
 | 更新 DeliveryKit 源码后恢复锁定依赖 | `python3 -I -B tools/bootstrap.py sync` |
@@ -41,70 +155,9 @@ python3 -I -B tools/bootstrap.py
 
 其他辅助入口见[推荐安装](docs/installation.md#推荐安装)、[按需安装](docs/installation.md#按需安装)、[暂不建议独立安装](docs/installation.md#暂不建议独立安装)和[手动添加与移除](docs/installation.md#手动添加与移除)。
 
-## 日常使用
-
-Codex 用 `$`，Qoder 用 `/`。尚未安装时，可在对话中指定[主入口文件](skills/delivery-mode/SKILL.md)。
-
-```text
-$delivery-mode 梳理模块数据流，先不改代码。
-/delivery-mode 核实这些 CR 意见，按专业建议修复并复验。
-$automate-delivery 只复盘我指定的这份主日志。
-```
-
-[授权表](skills/delivery-mode/gates.md) 约束 AI 的操作，不能绕过宿主权限。换机器或工具后需重新确认操作授权。
-
-设计、实施和审核共用[架构判断](skills/delivery-mode/architecture.md)。优先让业务规则归属清楚、依赖单向、修改集中。引入抽象前，先说明它能消除什么复杂度或隔离哪种真实变化。
-
-## 当前分支快捷指令
-
-| 目标 | Codex | Qoder |
-|---|---|---|
-| 只读审核、核实并裁决 | `$delivery-mode cr` | `/delivery-mode cr` |
-| 审核、修复值得处理的问题并复验 | `$delivery-mode cr-fix` | `/delivery-mode cr-fix` |
-
-可以直接用 `cr-fix`。先用 `cr` 看结果再用 `cr-fix` 时，沿用仍有效的审核结论。两者都是技能内的短指令，已明确启用本模式的同一会话可直接发 `cr` 或 `cr-fix`。
-
-要指定比较目标，可用 `$delivery-mode cr-fix develop`。省略目标时优先查当前分支的已知 PR 目标、有效交接和项目约定。无法确定时才询问。分支审核到 HEAD，既有未提交改动单列。
-
-`cr` 可按需运行已有的安全本地单测、编译、类型检查和不带自动修复的 Lint，无需逐条批准。允许常规临时构建产物和测试报告。不会自动联网、安装依赖或改动项目材料。副作用不明时先做静态核实。只想看代码时可说 `$delivery-mode 只做静态代码审核，不运行测试或构建`。
-
-`cr-fix` 只处理已证实、值得修且在范围内的问题。按 G2 可做本地检查点。两个指令都不自动派工、推送、创建 PR、合并或部署。
-
-### 分批交付
-
-已明确本次只做 B1 时，继续用 `cr` 或 `cr-fix` 即可。需要指定范围时可用以下写法。
-
-```text
-$delivery-mode cr --batch B1
-$delivery-mode cr-fix develop --batch B1
-$delivery-mode cr --all
-```
-
-前两条按本批到期要求、阶段结果和持续约束验收，仍检查全部实际变更。后续功能未实现不算本批缺陷。归属不明时先取证，争议项不修。最后一条只读核对整套方案和集成结果，不授权补做后续功能。详见[分批示例](docs/design.md#分批验收与范围控制)。
-
-## 选择审核范围
-
-```text
-$delivery-mode 审核这份方案，重点看能否达到目标、实施时还需要猜什么。
-$delivery-mode 审核当前分支相对 develop 的改动，按已确认方案和项目架构规范核对，先不修复。
-$delivery-mode 复验上轮修复，检查原问题和新增影响。
-```
-
-发现方案、实现或测试不一致时，先按[双向核实规则](skills/delivery-mode/playbooks/review.md#方案与实现双向核实)定位偏差。即使三者一致，也会用业务目标检查关键结果。涉及新业务取舍时只暂停相关修改。
-
-代码审核按风险选择轻量、标准或深度，按容量决定是否分组。复验先核实旧证据是否仍适用，进入交付时另查待推历史。查看[审核范围与证据复用](docs/review-scope.md)。
-
-## 从复盘到修复
-
-`automate-delivery` 用 `reflect` 筛选经验，用 `correct` 分析重复问题，最多提出两项建议。选定建议后，在同一会话中明确允许修改的范围。
-
-```text
-$delivery-mode 采纳候选 1，允许修改对应模块和回归测试。用历史反例和合法样本验证，不推送。
-```
-
-[实施剧本](skills/delivery-mode/playbooks/implement.md)按需读取 `correct` 和 `correct-proof`，无需另装命令。缺少历史案例时，报告会标明哪些结论尚未验证。合成样本不能替代历史证据。
-
 ## 实验性复盘
+
+需要分析指定日志时再用以下终端命令。只复盘当前对话可直接用[复盘指令](#从复盘到修复)。
 
 | 复盘方式 | 适用场景 |
 |---|---|

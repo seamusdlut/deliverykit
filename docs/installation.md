@@ -56,15 +56,27 @@ macOS 也可双击 `Install-DeliveryKit.command`。安装程序先查找上游�
 
 ## 可选的 pstack 原生入口
 
-**默认只安装两个交付入口。** `bootstrap` 只安装 DeliveryKit 自有的 `delivery-mode` 和 `automate-delivery`。需要在普通对话中单独调用辅助能力时，再按需添加下列入口。只使用交付流程时，保留默认安装即可。
+**日常交付保留默认安装即可。** `bootstrap` 只注册 `delivery-mode` 和 `automate-delivery`。需要在普通对话中直接调用 pstack 时，再选独立入口。这里的“开启”指注册为可手动调用的技能，不改变自动触发设置，也不授予操作权限。
+
+| 选择 | 适合谁 | 怎么装 |
+|---|---|---|
+| [推荐安装](#推荐安装) | 经常打磨需求、确认理解或简化表达 | [手动添加](#手动添加与移除)前三个入口。`unslop` 可选下方适配组 |
+| [按需安装](#按需安装) | 有明确的专项任务，且能满足依赖和权限要求 | 偶尔用时直接指向上游 `SKILL.md`，高频使用再建立链接 |
+| [暂不建议独立安装](#暂不建议独立安装) | 已用 DeliveryKit 管理流程、审核和复盘 | 保留现有入口，避免同一任务重复执行两套流程 |
 
 从旧版升级时，在原安装目录运行 `python3 -I -B tools/bootstrap.py install --offline`（专用目录加 `--host qoder`）。安装器只清理指向本仓库旧路径的失效链接，保留 pstack 和其他来源的同名入口。重新打开会话后使用新名称。
 
-DeliveryKit 已从 pstack 的 9 个技能和 3 个剧本中选取 13 段方法引用，并按需读取 24 条原则。内部引用不会注册独立命令。下面按使用场景列出常用入口，完整技能清单以锁定提交的 pstack README 为准。
+以下清单按 [pstack 锁定提交 `8b6f0a1f`](https://github.com/backnotprop/pstack/tree/8b6f0a1f7f2bb11009816b76701f03ed5ebb56c7/skills) 的 36 个非原则入口和 24 个原则入口整理。DeliveryKit 内部按需读取 16 段 pstack 方法和 24 条原则，无需注册对应入口。更新 [upstream.lock](../upstream.lock) 时，按新提交中的 `skills/*/SKILL.md` 复核清单与依赖。
+
+**怎么看融合标记**　36 个非原则入口中，有 11 个已融入 DeliveryKit。表中的“交付”指 `delivery-mode`，“复盘”指 `automate-delivery`。点击名称可查看触发规则。
+
+- **已融入**表示默认入口已引用表中列出的方法。只需这部分能力就不用另装。要直接运行原生技能的其他步骤，再按安装建议选择。
+- **未引用**表示默认入口没有直接读取该技能的原文。即使已有相似能力，如流程调查与 `how`，也按未引用标记。
+- `unslop` 和 `automate-me` 另有[独立适配入口](#个人模式与文字校对)。例如，复盘会借用 `automate-me` 的历史分析方法，起草个人模式仍需单独调用它。
 
 ### 个人模式与文字校对
 
-准备好锁定依赖后，在 DeliveryKit 根目录执行。macOS 也可双击 Install-Pstack-Entries.command。默认使用共享目录，只有 Qoder 无法发现共享入口时才改用 `--host qoder`，避免重复注册。
+`install pstack` 只安装 `automate-me` 和 `unslop` 两个适配入口，不能单选。只想在交付流程中润色文档时无需安装。准备好锁定依赖后，在 DeliveryKit 根目录执行。macOS 也可双击 Install-Pstack-Entries.command。默认使用共享目录，只有 Qoder 无法发现共享入口时才改用 `--host qoder`，避免重复注册。
 
 ```bash
 python3 -I -B tools/install.py install pstack
@@ -81,36 +93,69 @@ python3 -I -B tools/install.py doctor pstack
 
 ### 推荐安装
 
-| 原生入口 | 什么时候用 | 为什么值得单独保留 |
-|---|---|---|
-| `sharpen` | 有了想法，准备发出任务 | 补齐专业方法、证据和验收条件，只改写提示词，不执行任务 |
-| `in-your-own-words` | 需求复杂，担心 AI 理解有偏差 | 先复述目标与问题，方便在实施前发现误读 |
-| `bro` | 上一条回复术语多、难理解 | 用日常语言重述上条回复，适合快速理解 |
-| `unslop` | 方案、报告或说明有空话和重复 | 可在交付流程之外单独润色指定文本，保留原意和风险限定 |
-| `reframe` | 不确定问题的专业叫法，想借鉴其他领域 | 给出候选概念、区别和可核查来源。原生流程需要联网查证，离线或涉及敏感材料时可跳过 |
+| 原生入口 | DeliveryKit 融合情况 | 什么时候用 | 为什么值得单独保留 |
+|---|---|---|---|
+| `sharpen` | 未引用 | 有了想法，准备发出任务 | 补齐专业方法、证据和验收条件，只改写提示词，不执行任务 |
+| `in-your-own-words` | 未引用 | 需求复杂，担心 AI 理解有偏差 | 先复述目标与问题，方便在实施前发现误读 |
+| `bro` | 未引用 | 上一条回复术语多、难理解 | 用日常语言重述上条回复，适合快速理解 |
+| `unslop` | **已融入** · [交付](../skills/delivery-mode/SKILL.md) · 正式文稿、长报告及点名润色 | 方案、报告或说明有空话和重复 | 可在交付流程之外单独润色指定文本，保留原意和风险限定 |
 
 ### 按需安装
 
-| 原生入口 | 适用场景 | 安装前检查 |
-|---|---|---|
-| `automate-me` | 创建或更新个人 `-mode` 技能，可与交付复盘 `automate-delivery` 共存 | 核对技能编写工具、unslop 和日志访问范围，写入前确认目标，避免覆盖现有模式 |
-| `correct` | 独立排查仓库内反复出现的错误，可按需安装。交付流程已内置归类与验证方法 | 原生流程包含实际修复、提交和规则表维护。先核对写入与提交范围，同一任务不重复运行两套流程 |
-| `how` | 解释模块如何运行、职责归属和调用路径 | 原生流程可能委派只读调查。日常查询可直接用 delivery-mode 的调查剧本 |
-| `why` | 追溯设计原因和历史取舍 | 需要提交记录或 PR 讨论。交付流程已按需读取，频繁独立追溯时再装 |
-| `interrogate` | 对有争议的设计或补丁做独立复现。内置评审已引用运行结果判据，无需为此安装原生入口 | 核对 `in-your-own-words` 和 `arena` 引用。可能创建工作树、派工、写入并运行代码。不能当纯只读入口或绕开评审预算 |
-| `blast-radius` | 检查跨模块改动会破坏什么 | 原版配合 `arena`、`how`、`why`、`unslop`，可能编写和执行验证脚本。常规 CR 优先用内置影响分析 |
-| `architect` | 独立比较架构设计和状态归属 | 大型或争议设计可能转入 `arena`，先核对委派条件 |
-| `ketchup` | 长任务中途查看进展与待决定事项 | 依赖 `bro`，查询 PR 或 CI 状态需具备对应读取权限 |
-| `benchmark-checklist` | 比较性能方案或发布性能数字 | 需要可重复的基线和实际测量，普通状态查询无需安装 |
+**理解需求、代码与历史**
+
+| 原生入口 | DeliveryKit 融合情况 | 什么时候用 | 使用条件与边界 |
+|---|---|---|---|
+| `reframe` | 未引用 | 找到专业术语，借鉴相邻领域的做法 | 需要联网核实来源，先确认哪些材料可以用于外部查询 |
+| `how` | 未引用 | 解释模块职责、调用链和分层 | 可能委派调查。普通流程查询用 `delivery-mode` 即可 |
+| `why` | **已融入** · [交付](../skills/delivery-mode/playbooks/investigate.md) · 追溯设计动机 | 追溯设计取舍和回归原因 | 需要提交历史或 PR 讨论 |
+| `teach` | 未引用 | 将运行方式和设计原因合成一份讲解 | 会结合 `how` 和 `why`，只查单点时用对应入口 |
+| `ketchup` | 未引用 | 汇总本轮进度和等你拍板的事项 | 依赖 `bro`，查询 PR 或 CI 还需对应权限 |
+| `recall` | 未引用 | 从历史对话、当前状态和既有记录恢复工作背景 | 先限定项目、历史材料和访问范围。已有交接时优先用交付调查 |
+| `poteto-help` | 未引用 | 查询 pstack 用法、选择技能或剧本 | 只问用法。直接委托工作可能转入 `poteto-mode` |
+
+**设计、开发与审核**
+
+| 原生入口 | DeliveryKit 融合情况 | 什么时候用 | 使用条件与边界 |
+|---|---|---|---|
+| `architect` | **已融入** · [交付](../skills/delivery-mode/architecture.md) · 跨模块设计与状态归属 | 比较模块划分、接口与状态归属 | 大型设计可能转入 `arena`，先核对委派条件 |
+| `tdd` | 未引用 | 用失败测试驱动实现或缺陷修复 | 需要明确的测试路径和写入授权。已有同名技能时只选一个来源 |
+| `typescript-best-practices` | 未引用 | 专项检查 TypeScript 或 TSX 代码 | 先与项目规范和现有静态检查核对，避免重复约束 |
+| `interrogate` | **已融入** · [交付](../skills/delivery-mode/playbooks/review.md) · 评审时判定问题是否已复现 | 对争议设计或补丁寻求独立反例 | 原版引用 `in-your-own-words` 和 `arena`，可能创建工作树、派工和运行代码。只读分支审核用 `delivery-mode cr` |
+| `blast-radius` | **已融入** · [交付](../skills/delivery-mode/playbooks/review.md) · 跨边界或高风险变更的影响分析 | 验证改动对其他模块和消费者的影响 | 可能编写并运行验证脚本，涉及 `arena`、`how`、`why`、`unslop` |
+| `benchmark-checklist` | 未引用 | 判断性能对比是否可信 | 需要可重复的基线、相同工作量和真实测量 |
+| `statechart` | 未引用 | 检查 TLA+ 模型或 Lean 4 证明，生成 Mermaid 图 | 需要对应模型、证明文件与本地验证工具 |
+
+**写作、个人模式与项目维护**
+
+| 原生入口 | DeliveryKit 融合情况 | 什么时候用 | 使用条件与边界 |
+|---|---|---|---|
+| `technical-writing` | **已融入** · [交付](../skills/delivery-mode/documentation.md) · 技术文档、方案、PR 与提交说明 | 独立编写或审核指南、RFC、README 和 PR 说明 | 只改表达可用 `unslop` |
+| `automate-me` | **已融入** · [复盘](../skills/automate-delivery/SKILL.md) · 仅提取历史行为线索 | 通过访谈或指定历史材料起草个人模式 | 优先用[适配入口](#个人模式与文字校对)。只复盘交付用 `automate-delivery` |
+| `correct` | **已融入** · [复盘](../skills/automate-delivery/SKILL.md) · 重复错误归因；[交付](../skills/delivery-mode/playbooks/implement.md) · 采纳后验证防护 | 独立排查反复出现的工程错误并建立防护 | 原版涉及修复、提交和规则表维护。只要候选时用 `automate-delivery` |
+| `show-me-your-work` | 未引用 | 长任务需要逐条保存决策、理由和证据 | 会写 TSV 文件，先确认保存位置和提交范围 |
+| `create-verification-skill` | 未引用 | 为项目建立按用户路径操作应用的验证技能 | 需写入项目并运行应用，先准备隔离数据 |
+| `maintain-verification-skill` | 未引用 | 更新已有验证技能和功能清单 | 涉及并行检查、实际操作应用，可能创建 PR，逐项核对授权 |
+| `create-formal-verification-skill` | 未引用 | 为高风险且难用普通测试覆盖的逻辑创建形式化验证技能 | 先选定验证目标、工具和允许写入的目录 |
+| `maintain-formal-verification-skill` | 未引用 | 代码变化后更新模型、验证程序或性质并重跑 | 依赖已有验证资产，核对原契约，避免跟着错误实现改预期 |
 
 ### 暂不建议独立安装
 
-| 原生入口 | 原因 | 建议做法 |
-|---|---|---|
-| `poteto-mode` | 会引入另一套任务路由、授权和交付流程 | 用 `delivery-mode` 统一编排 |
-| `reflect` | 复盘已引用所需方法，原生流程还可能进入实际修改 | 用自有 `automate-delivery` 先产出候选，另行授权采纳 |
-| `arena`、`swarm` | 多方案竞争或分片派工会增加成本和协调要求 | 仅在明确需要并行任务或上表依赖时评估，安装不代表授权执行 |
-| 24 个 `principle-*` 入口 | 已由个人模式按信号读取，逐项注册会增加选择负担 | 任务中直接说 `premise`、`subtract`、`experience` 等[原则别名](../skills/delivery-mode/principles.md) |
+以下建议针对日常使用 DeliveryKit 的环境。确有专项需求时，先确认与现有流程的分工、执行成本和操作权限。
+
+| 原生入口 | DeliveryKit 融合情况 | 功能与不建议常驻的原因 | 建议做法 |
+|---|---|---|---|
+| `poteto-mode` | **已融入** · [交付](../skills/delivery-mode/SKILL.md) · 调查、实施拆分、原型、分批计划；[复盘](../skills/automate-delivery/rules.md) · `eval` 对照评估 | 完整个人研发模式，会引入另一套任务路由与交付流程 | 用 `delivery-mode` 统一编排 |
+| `setup-pstack` | 未引用 | 为各角色配置模型和推理预算，会写入持续生效的规则 | 仅在独立使用 pstack 时配置 |
+| `figure-it-out` | 未引用 | 为复杂迁移等任务另建执行计划、实验循环与决策记录 | 优先用现有设计、分批计划与验收流程 |
+| `reflect` | **已融入** · [复盘](../skills/automate-delivery/SKILL.md) · 筛选长期有效的改进建议 | 从当前会话提炼技能修改，原版涉及读取完整记录和修改副本 | 用 `automate-delivery` 先提出候选 |
+| `no-prose` | **已融入** · [复盘](../skills/automate-delivery/rules.md) · `audit` 清点并分类规则 | 审计并删减规则，原版包含改代码、删除文本和多轮盲测 | 用 `automate-delivery audit` 审计，另用 `automate-delivery eval` 评估 |
+| `no-comments` | 未引用 | 委派检查并修改代码注释，可能与项目注释规范冲突 | 仅在明确授权的专项清理中使用 |
+| `arena` | 未引用 | 并行产生多个候选，再择优组合，增加模型和隔离环境成本 | 只在高价值方案确需竞争时评估 |
+| `swarm` | 未引用 | 批量派发并行任务并汇总结果 | 先明确分工、授权和资源预算，避免重复审核 |
+| `ketchup-video` | 未引用 | 将进度制成字幕视频，需要处理截图、录屏等材料 | 日常使用 `ketchup` 或文字进度摘要 |
+| `make-bot-ui` | 未引用 | 为 Grok Bot 构建 Webhook 界面，涉及密钥与网络访问 | 仅在对应集成项目中评估 |
+| 24 个 `principle-*` 入口 | **已融入** · [交付](../skills/delivery-mode/principles.md)按情境读取全部 24 条原则 | 单独注册会增加选择负担 | 任务中直接说 `premise`、`subtract`、`experience` 等[原则别名](../skills/delivery-mode/principles.md) |
 
 ### 手动添加与移除
 
@@ -122,14 +167,14 @@ git clone --no-checkout "$PWD/.upstreams/pstack" "$PSTACK" &&
 git -C "$PSTACK" checkout --detach "$(python3 -c 'import json; print(json.load(open("upstream.lock"))["sources"]["pstack"]["commit"])')"
 ```
 
-下面的脚本添加四个辅助入口，假定 unslop 已通过适配组安装。单用原生版本时可自行在列表中补上 unslop。只装部分时，删去 `set --` 行中不需要的名称，至少保留一个。按需安装其他入口时，先按上表核对依赖和许可，再将该行换成所选名称及必要依赖。脚本只创建链接，不自动解析依赖。Qoder 专用目录可先执行 `export SKILLS_DIR="$HOME/.qoder/skills"`。
+下面的脚本只添加三个推荐的文字辅助入口。单用原生版本时可自行在列表中补上 unslop。只装部分时，删去 `set --` 行中不需要的名称，至少保留一个。按需安装其他入口时，先按上表核对依赖和许可，再将该行换成所选名称及必要依赖。脚本只创建链接，不自动解析依赖。Qoder 专用目录可先执行 `export SKILLS_DIR="$HOME/.qoder/skills"`。
 
 ```bash
 (
   set -eu
   src="$(cd "${PSTACK:-../pstack}" && pwd -P)"
   dst="${SKILLS_DIR:-$HOME/.agents/skills}"
-  set -- sharpen in-your-own-words bro reframe
+  set -- sharpen in-your-own-words bro
   expected="$(python3 -c 'import json; print(json.load(open("upstream.lock"))["sources"]["pstack"]["commit"])')"
   test "$(git -C "$src" rev-parse HEAD)" = "$expected" || { echo "工作树版本与锁不符"; exit 1; }
   test -z "$(git -C "$src" status --porcelain -- skills)" || { echo "上游技能有本地改动"; exit 1; }

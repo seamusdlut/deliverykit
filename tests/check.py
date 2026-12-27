@@ -107,7 +107,7 @@ class Checks(unittest.TestCase):
     def test_05_methods(self):
         data = u.load(LOCK)
         u.verify(data)
-        self.assertEqual(len(data['methods']),29)
+        self.assertEqual(len(data['methods']),31)
         for name,item in data['methods'].items():
             repo = item['source']
             ref = data['sources'][repo]['commit']
@@ -199,7 +199,7 @@ class Checks(unittest.TestCase):
         entry=(MODE/'SKILL.md').read_text()
         self.assertEqual(set(re.findall(r'playbooks/([a-z-]+)\.md',entry)),main)
         self.assertEqual({p.stem for p in (MODE/'playbooks').glob('*.md')},
-                         main|{'review-design','review-code'})
+                         main|{'review-design','review-code','review-shortcuts','review-verification','review-deviation'})
         for name in ('review-design','review-code'):
             self.assertIn(name+'.md',(MODE/'playbooks/review.md').read_text())
         for name in ('delivery-mode','automate-delivery'):
@@ -365,7 +365,7 @@ class Checks(unittest.TestCase):
             ('review-code','code-quality','superpowers','**Architecture:**','## Calibration'),
             ('review-code','review-standards','mattpocock-skills','The repo overrides','Spawn both'),
             ('review-code','review-spec','mattpocock-skills','scope creep','Under 400'),
-            ('review','plan-deviation','superpowers','issues with the plan itself','## Output Format'),
+            ('review-deviation','plan-deviation','superpowers','issues with the plan itself','## Output Format'),
             ('review','interrogate','pstack','failure breaks the intent','Leave out anything'),
             ('prototype','prototype','pstack','5. Verify on the matching surface','**Reply:**'),
         ]
@@ -793,21 +793,24 @@ class Checks(unittest.TestCase):
         gates=(MODE/'gates.md').read_text()
         review=(MODE/'playbooks/review.md').read_text()
         readme=(ROOT/'README.md').read_text()
+        shortcuts=(MODE/'playbooks/review-shortcuts.md').read_text()
         for command in ('cr','cr-fix'):
-            for text in (entry,gates,review):
+            for text in (entry,gates,review,shortcuts):
                 self.assertIn(f'`{command}`',text)
             for prefix in ('$', '/'):
                 self.assertIn(f'`{prefix}delivery-mode {command}`',readme)
         self.assertIn('单独的 `cr` 只读',gates)
         self.assertIn('均不授权派工、推送、创建 PR、合并或部署',gates)
         self.assertIn('提问、举例、引用',entry)
-        for rule in ('主动证伪','风险未证','不按缺陷修复','复用原证据','补丁复验','不能猜'):
+        for rule in ('主动证伪','风险未证','不按缺陷修复','补丁复验'):
             self.assertIn(rule,review)
+        for rule in ('复用原证据','不能猜','有剩余复验预算'):
+            self.assertIn(rule,shortcuts)
         self.assertIn('核查过的反证',(MODE/'worker.md').read_text())
 
     def test_37_review_verification_policy(self):
         gates=(MODE/'gates.md').read_text().split('## 交付关口')[0]
-        review=(MODE/'playbooks/review.md').read_text()
+        review=(MODE/'playbooks/review-verification.md').read_text()
         for phrase in ('主审执行 `cr`','无需逐条预批准','普通调查、方案审核和只读子 Agent',
                        '禁止任何写入','前后置钩子','更新快照','不得联网','安装或更新依赖',
                        '写共享数据','无法确认副作用时不执行'):
@@ -821,7 +824,7 @@ class Checks(unittest.TestCase):
         books=MODE/'playbooks'
         for name in ('implement','review-design','review-code','review'):
             self.assertIn('方案与实现双向核实',(books/(name+'.md')).read_text())
-        review=(books/'review.md').read_text()
+        review=(books/'review-deviation.md').read_text()
         for case in ('实现违约','保留实现','共同偏离目标','仅技术手段不同',
                      '只有测试预期错误','不改任一方','暂停相关修改','按原预算计轮'):
             self.assertIn(case,review)
@@ -903,6 +906,150 @@ class Checks(unittest.TestCase):
         for text in ('阶段验证','持续约束','归属不明','不重置','后续批次','整体核对'):
             self.assertIn(text,scope)
         self.assertIn('归属不明不修争议项',(MODE/'gates.md').read_text())
+
+    def test_43_guide(self):
+        snap = u.snapshot()
+        def section(key, *args):
+            return cli(UP,'guide',key,'--expect',snap,*args)
+        light = section('light')
+        standard = section('standard')
+        reuse = section('reuse')
+        batch = section('batch')
+        for result in (light,standard):
+            self.assertIn(b'collect --target',result.stdout)
+            self.assertIn(b'records_complete',result.stdout)
+            self.assertNotIn(b'--later',result.stdout)
+            self.assertNotIn(b'needs_confirmation',result.stdout)
+        self.assertIn(b'"single"',light.stdout)
+        self.assertNotIn(b'"assignments"',light.stdout)
+        self.assertIn(b'"assignments"',standard.stdout)
+        self.assertIn(b'needs_confirmation',reuse.stdout)
+        self.assertIn(b'--later',batch.stdout)
+        self.assertEqual(standard.stdout+reuse.stdout+batch.stdout,
+                         (ROOT/'docs/review-scope.md').read_bytes())
+        seen = light.stderr.decode().strip()
+        self.assertFalse(section('light','--seen',seen).stdout)
+        self.assertTrue(section('standard','--seen',seen).stdout)
+        with patch.object(u, 'ROOT', self.project), patch.object(u,'LOCK',self.project/'upstream.lock'):
+            path = self.project/u.GUIDE
+            path.parent.mkdir()
+            path.write_bytes(standard.stdout + reuse.stdout + batch.stdout)
+            original = u.snapshot()
+            path.write_bytes(standard.stdout + batch.stdout)
+            self.assertNotEqual(u.snapshot(),original)
+            with self.assertRaisesRegex(ValueError, 'headings changed'):
+                u.guide('light')
+        cli(UP,'guide','other',fail=True)
+        cli(UP,'guide','light','--expect','old',fail=True)
+
+    def test_44_loading(self):
+        entry=(MODE/'SKILL.md').read_text()
+        self.assertNotIn('首次实质输出前读 unslop',entry)
+        self.assertIn('按需读 unslop',entry)
+        code=(MODE/'playbooks/review-code.md').read_text()
+        for name in ('light','standard','batch','reuse'):
+            self.assertIn(name,code)
+        self.assertIn('同一根因只裁决一次',code)
+        self.assertIn('文档受影响',(MODE/'playbooks/review.md').read_text())
+
+    def test_45_rule_audit(self):
+        tool=ROOT/'tools/rule_audit.py'
+        snap=u.snapshot()
+        def audit(*args):
+            return json.loads(cli(tool,*args,'--expect',snap,cwd=self.base).stdout)
+        full=audit()
+        mode=audit('delivery-mode')
+        self.assertEqual(full['snapshot'],snap)
+        self.assertEqual(full['bytes'],sum(full['files'].values()))
+        self.assertLess(mode['bytes'],full['bytes'])
+        self.assertIn('docs/review-scope.md',mode['files'])
+        self.assertNotIn('skills/automate-delivery/SKILL.md',mode['files'])
+        self.assertIn('skills/automate-delivery/rules.md',full['files'])
+        self.assertFalse(full['broken_links'])
+        cli(tool,'../other',fail=True)
+        cli(tool,'--expect','old',fail=True)
+        import rule_audit
+        root=self.project/'skills/delivery-mode'
+        root.mkdir(parents=True)
+        sentence='必须先核对相同候选和授权范围。'
+        (root/'SKILL.md').write_text(sentence+'[link](missing.md)')
+        (root/'second.md').write_text(sentence)
+        with patch.object(rule_audit,'ROOT',self.project):
+            report=rule_audit.inventory([root/'SKILL.md',root/'second.md'])
+            self.assertEqual(len(report['duplicates']),1)
+            self.assertEqual(len(report['broken_links']),1)
+            link=root/'unsafe.md'
+            link.symlink_to(root/'second.md')
+            with self.assertRaises(ValueError):
+                rule_audit.inventory([link])
+
+    def test_46_rule_routes(self):
+        folder=SIG.parent
+        self.assertIn('rules.md',(folder/'SKILL.md').read_text())
+        rules=(folder/'rules.md').read_text()
+        for name in ('no-prose','eval'):
+            item=u.load(LOCK)['methods'][name]
+            self.assertEqual(item['source'],'pstack')
+            self.assertIn('读 '+name,rules)
+            raw=u.git('pstack','show',u.load(LOCK)['sources']['pstack']['commit']+':'+item['path'])
+            excerpt=u.select(raw,item['selector'])
+            self.assertNotIn(b'Spawn N',excerpt)
+            self.assertNotIn(b'Delete claims',excerpt)
+        for guard in ('不自动','另案授权','未证','不读取日志','负对照','不放宽'):
+            self.assertIn(guard,rules)
+
+    def test_47_receipt_examples(self):
+        git=self.review_repo()
+        (self.project/'a').write_text('new title\nmiddle\nlast\n')
+        git('commit','-am','change title')
+        guide=u.guide('standard').decode()
+        command=next(line for line in guide.splitlines() if ' verify --target ' in line)
+        names=re.findall(r'--requirement (\S+)',command)
+        self.assertEqual(names,['R1','R2'])
+        options=['--target','base']+[v for n in names for v in ('--requirement',n)]
+        scope=self.scope('collect',*options)
+        values={'<当前摘要>':scope['candidate']}
+        for item in scope['items']:
+            label={'text':'文件','block':'块'}.get(item['kind'],item.get('name'))
+            values[f'<{label}ID>']=item['id']
+        for title in ('轻量审核','分组与核对'):
+            with self.subTest(title=title):
+                example=guide.split('## '+title+'\n')[1].split('```json\n')[1].split('```')[0]
+                for placeholder,value in values.items():
+                    example=example.replace(placeholder,value)
+                report=json.loads(example)
+                self.assertTrue(self.scope('verify',*options,data=report)['records_complete'])
+                for label in ('R2','块'):
+                    missing=values[f'<{label}ID>']
+                    bad=copy.deepcopy(report)
+                    for row in ([bad['single']] if 'single' in bad else bad['assignments']+bad['receipts']):
+                        row['ids'].remove(missing)
+                    self.assertEqual(self.scope('verify',*options,data=bad,code=1)['missing'],[missing])
+
+    def test_48_review_routes(self):
+        books=MODE/'playbooks'
+        common=(books/'review.md').read_text()
+        for name,trigger in [('shortcuts','`cr-fix`'),('verification','代码审核'),('deviation','遗漏边界')]:
+            link=f'(review-{name}.md)'
+            self.assertTrue(any(link in line and trigger in line for line in common.splitlines()))
+            self.assertNotIn((books/f'review-{name}.md').read_text().split('\n\n')[1],common)
+        for guard in ('原始业务目标','主动证伪','两轴','未到期','不派第四轮','授权表'):
+            self.assertIn(guard,common)
+        for name in ('implement','review-design','review-code'):
+            self.assertIn('(review-deviation.md)',(books/(name+'.md')).read_text())
+
+    def test_49_improvement_value(self):
+        entry=(SIG.parent/'SKILL.md').read_text()
+        audit=(SIG.parent/'rules.md').read_text()
+        for path in (SIG.parent/'SKILL.md', SIG.parent/'rules.md', ROOT/'README.md', ROOT/'docs/design.md'):
+            for line in path.read_text().splitlines():
+                self.assertNotRegex(line,r'(?:最多(?:提出|给)?|0[–—~-])\s*[两二2]\s*[项条]')
+        section='按改进价值报告'
+        self.assertIn('## '+section,entry)
+        self.assertIn(section,audit)
+        report=entry.split('## '+section)[1]
+        for phrase in ('高价值','中价值','低价值','逐项','不设数量上限','证据不足','另案授权'):
+            self.assertIn(phrase,report)
 
 if __name__ == '__main__':
     parser=argparse.ArgumentParser()

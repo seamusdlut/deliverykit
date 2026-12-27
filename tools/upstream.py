@@ -9,6 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / 'upstream.lock'
+GUIDE = 'docs/review-scope.md'
 TABLE = ROOT / 'skills/delivery-mode/principles.md'
 NATIVE = {name: f'skills/{name}/SKILL.md' for name in ('automate-me','poteto-mode')}
 REPOS = ('pstack', 'superpowers', 'mattpocock-skills')
@@ -28,7 +29,7 @@ def digest(data):
 
 def snapshot():
     h = hashlib.sha256()
-    files = [LOCK, *ROOT.glob('tools/**/*.py'), *ROOT.glob('adapters/**/*'), *ROOT.glob('skills/**/*')]
+    files = [LOCK, ROOT/GUIDE, *ROOT.glob('tools/**/*.py'), *ROOT.glob('adapters/**/*'), *ROOT.glob('skills/**/*')]
     for p in sorted(files):
         if p.is_file() and p.suffix in ('.py', '.md', '.yaml', '.lock'):
             h.update(str(p.relative_to(ROOT)).encode() + b'\0' + hashlib.sha256(p.read_bytes()).digest())
@@ -125,9 +126,30 @@ def verify(data, refresh=None):
         require(value == item['sha256'], 'fragment mismatch: ' + name)
 
 
+def guide(name):
+    """Return a first-review guide or one independent supplement."""
+    text = (ROOT/GUIDE).read_text(encoding='utf-8')
+    headings = list(re.finditer(r'^## (.+)$', text, re.M))
+    require([h[1] for h in headings] == [
+        '生成清单', '核对回执', '轻量审核', '分组与核对', '有条件地复用旧证据', '批次清单'
+    ], 'review guide headings changed')
+    group, reuse, batch = [h.start() for h in headings[-3:]]
+    parts = {'light': text[:group], 'standard': text[:reuse],
+             'reuse': text[reuse:batch], 'batch': text[batch:]}
+    return parts[name].encode()
+
+
+def emit(initial, token, blob, seen):
+    require(initial == snapshot(), 'task snapshot changed during read')
+    if token not in seen:
+        sys.stdout.buffer.write(blob)
+        sys.stdout.buffer.flush()
+        print(token, file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['native', 'method', 'principle', 'route', 'verify', 'snapshot'])
+    parser.add_argument('action', choices=['guide', 'native', 'method', 'principle', 'route', 'verify', 'snapshot'])
     parser.add_argument('name', nargs='?')
     parser.add_argument('--signal', action='append', default=[])
     parser.add_argument('--seen', action='append', default=[])
@@ -135,6 +157,10 @@ def main():
     args = parser.parse_args()
     initial = snapshot()
     require(not args.expect or args.expect == initial, 'task snapshot changed')
+    if args.action == 'guide':
+        blob = guide(args.name)
+        emit(initial, digest(f'{initial}:guide:{args.name}'.encode()), blob, args.seen)
+        return
     data = load()
     if args.action == 'snapshot':
         print(initial)
@@ -167,11 +193,7 @@ def main():
     else:
         require(principle_hash(files) == data['principles'], 'principle digest mismatch')
     token = digest((initial + ':' + commit + ':' + path + ':' + digest(blob)).encode())
-    require(initial == snapshot(), 'task snapshot changed during read')
-    if token not in args.seen:
-        sys.stdout.buffer.write(blob)
-        sys.stdout.buffer.flush()
-        print(token, file=sys.stderr)
+    emit(initial, token, blob, args.seen)
 
 
 if __name__ == '__main__':

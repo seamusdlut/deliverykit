@@ -2,6 +2,8 @@
 
 在被审 Git 仓库根目录运行。把 `KIT` 设为 DeliveryKit 的绝对路径。所有子命令只读本地数据，输出 JSON，不申请权限、不访问远端、不写审核文件。先确认目标引用和项目规则，按实际情况替换示例中的引用、规格文件和需求编号。
 
+首次审核先生成清单，按[核对回执](#核对回执)验证覆盖范围。低风险改动共用一份证据时看[轻量审核](#轻量审核)，其他情况看[分组与核对](#分组与核对)。复验时再看[旧证据复用](#有条件地复用旧证据)。分批或整审先看[批次清单](#批次清单)。
+
 ## 生成清单
 
 ```bash
@@ -17,44 +19,53 @@ python3 -I -B "$R" collect --target refs/remotes/origin/main --source refs/remot
 
 `--spec` 只接受项目内获准读取的普通文件，拒绝软链接、父目录链接和含 `..` 的路径。它读取当前实际内容并绑定摘要，确认它适用于候选后再用。用可重复的 `--requirement` 标记每条已确认的验收要求。对话中的决定要把出处和有效版本放进编号。工具不从代码推导需求，不能检测人为遗漏的需求。三个命令均可传入这些参数。
 
-## 分组与核对
-
 `candidate` 绑定本地仓库、引用、提交、树、清单及传入的依据。`items` 每个条目一个 ID。每个文件有独立条目，涵盖路径、模式、类型及整体处置。文本另列变更块，`file` 指向文件 ID。`old_range` 和 `new_range` 是从零开始、右端不含的行区间，空区间表示插入点或删除点。提交和暂存内容使用 Git 的零上下文差异。未暂存内容按实际字节行对齐，块边界可能不同于 Git 的上下文片段。大量重复行会增加对齐成本，资源耗尽时保留未证项。含 NUL 的文件及子模块指针需要专项处置。生成物不能静默忽略。
 
-先按清单分配唯一主责。把实际回执和原分配合在一个 JSON 对象中，通过标准输入交给 verify。示例中的占位符要替换为完整值。可以按共同证据分组，不同结论分开写。
+## 核对回执
 
-```json
-{
-  "candidate": "<摘要>",
-  "assignments": [{"unit":"状态转换","ids":["<文件ID>","<块ID>","<需求ID>"]}],
-  "receipts": [{
-    "candidate":"<摘要>","unit":"状态转换","ids":["<文件ID>","<块ID>","<需求ID>"],
-    "status":"reviewed","standards":"项目规范第 3 节，已核对异常路径",
-    "specification":"R1，取消后禁止重复扣款","evidence":"状态转换函数及取消后重试用例"
-  }]
-}
-```
-
-`alternative` 还须提供 `reason` 和实际替代验证证据。未审核项不填回执。保留发现、阻塞和集成结论供主审核实。只读任务使用内存或会话中的数据。确需落盘时仅使用获准的位置，避免未跟踪报告改变候选。
+示例假设一个文件、一个变更块和两条已核实要求 R1、R2。用 collect 返回的 candidate 和 items 中的实际 ID 替换占位符。按本次清单增减，不能把需求名当作 ID。仅为已核实项填回执。只读任务用标准输入传递回执，不在项目中写文件。
 
 ```bash
 printf '%s' "$REPORT" | python3 -I -B "$R" verify --target refs/remotes/origin/main --spec docs/spec.md --requirement R1 --requirement R2
-printf '%s' "$PREVIOUS" | python3 -I -B "$R" delta --target refs/remotes/origin/main --spec docs/spec.md --requirement R1 --requirement R2
 ```
 
-`REPORT` 为回执对象，`PREVIOUS` 为前一次 collect 的完整输出。verify 必须重复采集参数，重算清单并检查主责、回执、证据字段和候选。退出码非零表示存在缺口或无法核对。`records_complete` 只表示记录齐全。证据真实性、规格完整性、跨模块行为和阻塞裁决由主审负责。
-
-delta 列出新增、移除、相同 ID 和候选字段变化。HEAD 变化时另列两次提交树的直接差异。文件内容变化后，原文件下的块会重新编号。工作区变化结合前后两份清单查看。目标、规格、公共契约或调用环境变化时，即使 ID 相同也要检查证据适用性。详见[评审剧本](../skills/delivery-mode/playbooks/review.md)。
+`REPORT` 为回执对象。verify 必须重复采集参数，重算清单并检查主责、回执、证据字段和候选。退出码非零表示存在缺口或无法核对。`records_complete` 只表示记录齐全。证据真实性、规格完整性、跨模块行为和阻塞裁决由主审负责。
 
 ## 轻量审核
 
 主审独自完成低风险改动，且所有列出的 ID 共享同一份证据时，可用简写代替 assignments 和 receipts。把下列对象传入 verify。仍需逐项确认 ID，遗漏不会自动补齐。不同依据、分组或替代验证混用时采用完整格式。
 
 ```json
-{"candidate":"<当前摘要>","single":{"ids":["<文件ID>","<块ID>"],"status":"reviewed","standards":"仅改展示文案，符合项目词表","specification":"符合已确认文案","evidence":"页面标题及对应快照"}}
+{"candidate":"<当前摘要>","single":{"ids":["<文件ID>","<块ID>","<R1ID>","<R2ID>"],"status":"reviewed","standards":"仅改展示文案，符合项目词表","specification":"R1 标题和 R2 副标题符合已确认文案","evidence":"标题与副标题的页面快照"}}
 ```
 
+## 分组与核对
+
+先按清单分配唯一主责。把实际回执和原分配合在一个 JSON 对象中，通过标准输入交给 verify。可以按共同证据分组，不同结论分开写。
+
+```json
+{
+  "candidate": "<当前摘要>",
+  "assignments": [{"unit":"状态转换","ids":["<文件ID>","<块ID>","<R1ID>","<R2ID>"]}],
+  "receipts": [{
+    "candidate":"<当前摘要>","unit":"状态转换","ids":["<文件ID>","<块ID>","<R1ID>","<R2ID>"],
+    "status":"reviewed","standards":"项目规范第 3 节，已核对异常路径",
+    "specification":"R1 取消后不扣款，R2 重试不重复扣款","evidence":"状态转换函数及取消后重试用例"
+  }]
+}
+```
+
+`alternative` 还须提供 `reason` 和实际替代验证证据。保留发现、阻塞和集成结论供主审核实。确需落盘时仅使用获准的位置，避免未跟踪报告改变候选。
+
 ## 有条件地复用旧证据
+
+将前一次 collect 的完整输出赋给 `PREVIOUS`。
+
+```bash
+printf '%s' "$PREVIOUS" | python3 -I -B "$R" delta --target refs/remotes/origin/main --spec docs/spec.md --requirement R1 --requirement R2
+```
+
+`delta` 列出新增、移除、相同 ID 和候选字段变化。HEAD 变化时另列两次提交树的直接差异。文件内容变化后，原文件下的块会重新编号。工作区变化结合前后两份清单查看。目标、规格、公共契约或调用环境变化时，即使 ID 相同也要检查证据适用性。详见[评审剧本](../skills/delivery-mode/playbooks/review.md)。
 
 只使用来自同一交付、来源可信、能定位到实际审核记录的材料。摘要不能证明来源真实。清单版本 2 为文本块增加内容签名。旧版清单不能直接用于 reuse，缺少有效记录时保留缺口，评审预算不重置。
 
@@ -101,4 +112,4 @@ python3 -I -B "$R" collect --target develop --all \
 
 约束和技术检查使用独立编号。多个阶段结果可用一个阶段编号引用计划中的明细，必要时追加技术检查。只有后续项或持续约束，缺少本批目标时，verify 返回 no_batch_goal。未分类或缺目标时，即使 missing 为空也不会返回记录齐全。程序只验证传入的清单，无法识别未提供的方案编号或判断归属依据是否属实。
 
-`meta.acceptance` 记录身份和分类，进入候选摘要。分批不裁剪任何文件、块或提交。verify、delta、reuse 和 G3 都要带上当前范围参数。切换批次、改分类或切到整审后，不迁移旧验收回执，文件证据仍可核实适用性后复用。用 delta 的 removed_requirements 排查消失的业务编号。缺少移除依据时不得宣称完整通过。整审不接受延期、前序或阶段分类，所有传入业务编号都必须有最终结论。检查各批实际交付候选和集成结果，不能仅凭当前分支清单推断全项目已验收。
+`meta.acceptance` 记录身份和分类，进入候选摘要。分批不裁剪任何文件、块或提交。verify、delta、reuse 和 G3 都要带上当前范围参数。切换批次、改分类或切到整审后，不迁移旧验收回执，文件证据仍可核实适用性后复用。用 delta 的 removed_requirements 排查消失的业务编号。缺少移除依据时不得宣称完整通过。`--all` 将全部业务编号纳入检查，不接受分批分类参数。提前整审时，在报告中区分尚未到期和已违约的要求。未到期不算缺陷，未完成的最终场景不能标为验收通过。检查各批实际交付候选和集成结果，不能仅凭当前分支清单推断全项目已验收。

@@ -18,11 +18,11 @@
 
 | 方法 | 仓库相对路径 | 起止字节锚点 | 使用方式 |
 |---|---|---|---|
-| unslop | `skills/unslop/SKILL.md` | `# Unslop` → `EOF` | 同一委托首次实质性文字交付前读一次，后续复用。中文采用语义规则，保留不确定性、风险与具体证据 |
+| unslop | `skills/unslop/SKILL.md` | `# Unslop` → `EOF` | 正式文稿、长审核报告或明确要求精简时读，后续复用。中文采用语义规则，保留不确定性、风险与具体证据 |
 | technical-writing | `skills/technical-writing/SKILL.md` | `# Technical writing` → `## Make statements load one at a time` | 面向读者的文档区分解释、操作、查阅和教程。项目固定模板优先，PR 与提交信息只取通用表达要求 |
 | blast-radius | `skills/blast-radius/SKILL.md` | `2. Find the one fact` → `5. Prove the one fact` | 仅在跨边界变更或高后果小补丁时寻找关键前提与隐性消费者。如何取证由当前权限和项目决定 |
 
-起点包含，终点不含。EOF 表示文件末尾。technical-writing 需要 unslop，两者同一委托去重。blast-radius 只读风险识别段，省略原版自动写脚本、运行与多模型派工。原有 13 项见[版本比较](upstream-comparison-2026-12-26.md)。该轮合计 pstack 10 项、Superpowers 4 项、Matt 2 项，原则另计。当前锁另增 interrogate、plan-scope、grilling、correct-proof、history-mining 并扩大 prototype 和 correct，另引入 builder-check、code-quality、plan-deviation、review-standards、review-spec 和 codebase-design，分批时还引用 multi-phase-plan 与 task-reviewer，合计 14 + 9 + 6 段。下文历史比较仍按当时的样本统计。
+起点包含，终点不含。EOF 表示文件末尾。technical-writing 需要 unslop，两者同一委托去重。blast-radius 只读风险识别段，省略原版自动写脚本、运行与多模型派工。原有 13 项见[版本比较](upstream-comparison-2026-12-26.md)。该轮合计 pstack 10 项、Superpowers 4 项、Matt 2 项，原则另计。当前锁另增 interrogate、plan-scope、grilling、correct-proof、history-mining 并扩大 prototype 和 correct，另引入 builder-check、code-quality、plan-deviation、review-standards、review-spec 和 codebase-design，分批时还引用 multi-phase-plan 与 task-reviewer，规则审计和评估另用 no-prose 与 eval，合计 16 + 9 + 6 段。下文历史比较仍按当时的样本统计。
 
 **任务示例。** “审核一个字段由可空改成必填的 PR”。双轴审核确认规格和项目标准。影响分析再问“旧客户端或历史记录是否仍会缺这个字段”。查旧请求样本、接口反序列化、历史数据和上线顺序。在获准范围用缺字段样例验证。若只看到新版调用者传值，就只报告新版路径已查，不能宣布所有旧版本兼容。项目已有影响分析工具时，复用其结果，再补查跨语言调用、历史数据和部署顺序。全程算同一轮。
 
@@ -60,7 +60,8 @@
 | 多方案竞争、分片执行、独立复现 | arena、swarm、interrogate 各有不同职责 | 原生执行可能写入、派工和运行代码。interrogate 不能作为纯只读快捷键 |
 | 帮用户复述或调整提问 | in-your-own-words、sharpen、bro | 可以单独点名，不放进每次任务流程 |
 | 超长任务、会话找回 | figure-it-out、show-me-your-work、recall | 不自动创建 TSV、扫描历史或扩大数据访问 |
-| 项目工程习惯 | no-comments、no-prose、typescript-best-practices | 由项目规范决定，不引入自动删评论和额外审核门槛 |
+| 规则优化 | no-prose、eval | 仅显式调用 [automate-delivery 的规则优化入口](../skills/automate-delivery/rules.md)，只交候选 |
+| 项目工程习惯 | no-comments、typescript-best-practices | 由项目规范决定，不引入自动删评论和额外审核门槛 |
 | 自动修复和证明工具 | Benny、statechart、形式化验证工具 | 部分依赖外部工具、环境安装和持续执行，待有具体需求再评估 |
 
 ## 6. 升级时要查什么

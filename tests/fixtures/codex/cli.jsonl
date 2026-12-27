@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"demo"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"file1","type":"file_change"}}
+{"type":"item.completed","item":{"id":"file1","type":"file_change","status":"completed"}}
+{"type":"turn.completed"}

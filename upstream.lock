@@ -1,0 +1,319 @@
+{
+  "schema": 1,
+  "sources": {
+    "pstack": {
+      "origin": "https://github.com/backnotprop/pstack.git",
+      "branch": "main",
+      "policy": "main",
+      "tag": null,
+      "commit": "8b6f0a1f7f2bb11009816b76701f03ed5ebb56c7"
+    },
+    "superpowers": {
+      "origin": "https://github.com/obra/superpowers.git",
+      "branch": "main",
+      "policy": "stable-tag",
+      "tag": "v7.1.0",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195"
+    },
+    "mattpocock-skills": {
+      "origin": "https://github.com/mattpocock/skills.git",
+      "branch": "main",
+      "policy": "stable-tag",
+      "tag": "v1.3.2",
+      "commit": "d1478fcb140db0b93c0c8df17bcfd311844749d0"
+    }
+  },
+  "methods": {
+    "investigation": {
+      "source": "pstack",
+      "path": "skills/poteto-mode/playbooks/investigation.md",
+      "selector": {
+        "version": 1,
+        "start": "Investigation requests",
+        "end": "2. Throughput"
+      },
+      "sha256": "a71b20b3c576b676d19265c62a647e4f83c8f449eafba685bd9f502dfbf47855"
+    },
+    "why": {
+      "source": "pstack",
+      "path": "skills/why/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "# Why",
+        "end": "EOF"
+      },
+      "sha256": "6f36587a152bc3afe72573f702808746711f8049ceaec7f0ae0aca6241a24d8b"
+    },
+    "architect": {
+      "source": "pstack",
+      "path": "skills/architect/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "Before writing code",
+        "end": "For a large"
+      },
+      "sha256": "cc4d5da0e86975665d800b1bb563580f5a8ddca6e61b46c05ab9670c46bf5556"
+    },
+    "feature": {
+      "source": "pstack",
+      "path": "skills/poteto-mode/playbooks/feature.md",
+      "selector": {
+        "version": 1,
+        "start": "3. Write the throughput checkpoint",
+        "end": "4. Delegate code-writing"
+      },
+      "sha256": "b173b6c372565cc4417c1e3ff241472570d53f288e824be6bcf049bfa915a3d1"
+    },
+    "prototype": {
+      "source": "pstack",
+      "path": "skills/poteto-mode/playbooks/prototype.md",
+      "selector": {
+        "version": 1,
+        "start": "1. Scope the decision",
+        "end": "**Reply:**"
+      },
+      "sha256": "b8ece899e846c536ebf61bce2c19f5fe53ef6644a6485269dd4b45a2898ba0b2"
+    },
+    "reflect": {
+      "source": "pstack",
+      "path": "skills/reflect/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "Keep a finding only",
+        "end": "Present Accepted"
+      },
+      "sha256": "c868ccde45a49f2c622b10abc12dbeb828e4b1bd01d7c895cc5153bcaff337b5"
+    },
+    "correct": {
+      "source": "pstack",
+      "path": "skills/correct/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "## Find the mistake classes",
+        "end": "## Fix and prove"
+      },
+      "sha256": "485cc9f455f3b66dbef1e958236fa97dcfb4886787be44d671b842593965a3b3"
+    },
+    "brainstorming": {
+      "source": "superpowers",
+      "path": "skills/brainstorming/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "**Get them describing.**",
+        "end": "**Do recon.**"
+      },
+      "sha256": "da93de69626a0bb5ce532a7cad71f79876d6b7c30c0df0616187e3cf8829706e"
+    },
+    "writing-plans": {
+      "source": "superpowers",
+      "path": "skills/writing-plans/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "## Self-Review",
+        "end": "If you find issues, fix them inline."
+      },
+      "sha256": "30ca2a4d3b665d56d6c89e955348b239771365016de1373a7e67816bdb23d686"
+    },
+    "receiving-code-review": {
+      "source": "superpowers",
+      "path": "skills/receiving-code-review/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "BEFORE implementing:",
+        "end": "IF suggestion seems wrong:"
+      },
+      "sha256": "13634a169d01203d089f9d47dc22e96ba40a6520995003a5110ba70a902214f4"
+    },
+    "re-review": {
+      "source": "superpowers",
+      "path": "skills/subagent-driven-development/re-review-prompt.md",
+      "selector": {
+        "version": 1,
+        "start": "### Finding Verdicts",
+        "end": "### Out-of-Scope Observations"
+      },
+      "sha256": "e2c2b14c4d42ed4018f518972891b2e6c37a0298b7389c7113280a48ddfe3553"
+    },
+    "domain-modeling": {
+      "source": "mattpocock-skills",
+      "path": "skills/engineering/domain-modeling/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "### Challenge against",
+        "end": "### Update GLOSSARY.md inline"
+      },
+      "sha256": "ec0b2fe8e46d944f93310c98bdd51bbca15f80c2699d2d8e8703a4276d59528e"
+    },
+    "code-review": {
+      "source": "mattpocock-skills",
+      "path": "skills/engineering/code-review/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "## Why two axes",
+        "end": "EOF"
+      },
+      "sha256": "1b2c7211bbe028194020f7ac4b945a9242efa9dbe2871ee0ef0189bcf47c27ab"
+    },
+    "unslop": {
+      "source": "pstack",
+      "path": "skills/unslop/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "# Unslop",
+        "end": "EOF"
+      },
+      "sha256": "4e2c21fbdfcdec160e3249bc433e7bf6d500f9269449bec14dcd8161bb16a563"
+    },
+    "technical-writing": {
+      "source": "pstack",
+      "path": "skills/technical-writing/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "# Technical writing",
+        "end": "## Make statements load one at a time"
+      },
+      "sha256": "5c107ec363145db56d3d6aeb6ce3176b231f2e712848c235b16b6dc057eec6cd"
+    },
+    "blast-radius": {
+      "source": "pstack",
+      "path": "skills/blast-radius/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "2. Find the one fact",
+        "end": "5. Prove the one fact"
+      },
+      "sha256": "d4aff0834278d74f4c36b6424c54dc6e6faad3dbbc22b2e4cfed4a4cc106ed3c"
+    },
+    "grilling": {
+      "source": "mattpocock-skills",
+      "path": "skills/productivity/grilling/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "Map this as",
+        "end": "Ask the whole frontier"
+      },
+      "sha256": "038f6d9f5d980218419cb87b3ef53b9822940692cc80ff55ea40d0f4e43050d5"
+    },
+    "plan-scope": {
+      "source": "superpowers",
+      "path": "skills/writing-plans/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "## Scope Check",
+        "end": "## Step Granularity"
+      },
+      "sha256": "966242ce88f102728bfb48da6ff180c33e8c03942f33b64c940c447009822929"
+    },
+    "interrogate": {
+      "source": "pstack",
+      "path": "skills/interrogate/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "Keep a finding when",
+        "end": "Drop the rest."
+      },
+      "sha256": "0b84eb88bf56dafbc3d47bf18e4b4de20b38cc5326bfc161199417fe5bf431e4"
+    },
+    "correct-proof": {
+      "source": "pstack",
+      "path": "skills/correct/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "Prove each new check",
+        "end": "Exceptions go"
+      },
+      "sha256": "6a97c9bc7c09f2d0970dc4ab1a0e99704d1f923bf002806a4a39f1e1913039f6"
+    },
+    "history-mining": {
+      "source": "pstack",
+      "path": "skills/automate-me/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "Default signals worth hunting:",
+        "end": "### 2. Ask the user directly"
+      },
+      "sha256": "6273dd530c63ced26db9c3f1149d01f042c951aefd0621d896adacf432cf9848"
+    },
+    "builder-check": {
+      "source": "superpowers",
+      "path": "skills/brainstorming/builder-check-prompt.md",
+      "selector": {
+        "version": 1,
+        "start": "Report only the questions",
+        "end": "If nothing important"
+      },
+      "sha256": "9f1f66d67aac56295dc8e1b7a34cefe57758faf497c1dafce9cf4de56602dd2e"
+    },
+    "code-quality": {
+      "source": "superpowers",
+      "path": "skills/requesting-code-review/code-reviewer.md",
+      "selector": {
+        "version": 1,
+        "start": "## What to Check",
+        "end": "## Calibration"
+      },
+      "sha256": "d47f0d4b7291bf918a26d845f9125bd381dd0ef641b785c388ef38616177c863"
+    },
+    "review-standards": {
+      "source": "mattpocock-skills",
+      "path": "skills/engineering/code-review/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "### 3. Identify the standards sources",
+        "end": "### 4. Spawn"
+      },
+      "sha256": "98dd6d184b0357b2b3c87fb160834cd5af0597111fcf7ef53c83c8d374a06ef8"
+    },
+    "review-spec": {
+      "source": "mattpocock-skills",
+      "path": "skills/engineering/code-review/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "(a) requirements the spec asked",
+        "end": " Under 400 words.\"\n\nIf the spec is missing"
+      },
+      "sha256": "54c4b8b5d4ddea9e1485fb0672a0fac97511a2e1ec7d04e70da66eadef0e359e"
+    },
+    "codebase-design": {
+      "source": "mattpocock-skills",
+      "path": "skills/engineering/codebase-design/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "- **Depth is a property",
+        "end": "- **One adapter means"
+      },
+      "sha256": "73e0532d213d5514fa64c73278517a01d7b40c15421f6f514aa43bb7e99e9119"
+    },
+    "plan-deviation": {
+      "source": "superpowers",
+      "path": "skills/requesting-code-review/code-reviewer.md",
+      "selector": {
+        "version": 1,
+        "start": "If you find significant deviations from the plan",
+        "end": "## Output Format"
+      },
+      "sha256": "de1640371b0645808b2c4899d0d1cf76a3e336c73011ceaa8ce215cdb0a9f6e8"
+    },
+    "multi-phase-plan": {
+      "source": "pstack",
+      "path": "skills/poteto-mode/playbooks/multi-phase-plan.md",
+      "selector": {
+        "version": 1,
+        "start": "Open with what changes",
+        "end": "4. Tests alone"
+      },
+      "sha256": "efb6740269c74be99cfb6659f49b3ac4bcf08849ebac40de59e3eff07d14e874"
+    },
+    "task-reviewer": {
+      "source": "superpowers",
+      "path": "skills/subagent-driven-development/task-reviewer-prompt.md",
+      "selector": {
+        "version": 1,
+        "start": "You are reviewing one task",
+        "end": "## What the Implementer Claims"
+      },
+      "sha256": "a20f807fd23875f7ee52c389ec82ed69a512087bdf3ba184cbfeed661275fe41"
+    }
+  },
+  "principles": "2bea017e81863fc19a7c9198e73bdaf3da8a60a456d66cc5f3c0d14368a738b3"
+}

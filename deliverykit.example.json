@@ -1,0 +1,6 @@
+{
+  "hosts": ["shared"],
+  "timezone": "Asia/Shanghai",
+  "upstreams": {},
+  "tools": {"git": "auto", "python": "auto"}
+}

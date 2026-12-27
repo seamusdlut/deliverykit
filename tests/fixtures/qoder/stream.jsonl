@@ -1,0 +1,4 @@
+{"type":"user","session_id":"demo","timestamp":"2026-12-19T03:00:00Z","message":{"content":"先给摘要 PRIVATE-DO-NOT-PRINT"}}
+{"type":"assistant","session_id":"demo","message":{"content":[{"type":"tool_use","id":"q1","name":"Edit"}]}}
+{"type":"user","session_id":"demo","message":{"content":[{"type":"tool_result","tool_use_id":"q1","is_error":false}]}}
+{"type":"result","session_id":"demo","is_error":false}

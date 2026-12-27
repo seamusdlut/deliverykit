@@ -21,6 +21,30 @@ python3 -I -B "$R" collect --target refs/remotes/origin/main --source refs/remot
 
 `candidate` 绑定本地仓库、引用、提交、树、清单及传入的依据。`items` 每个条目一个 ID。每个文件有独立条目，涵盖路径、模式、类型及整体处置。文本另列变更块，`file` 指向文件 ID。`old_range` 和 `new_range` 是从零开始、右端不含的行区间，空区间表示插入点或删除点。提交和暂存内容使用 Git 的零上下文差异。未暂存内容按实际字节行对齐，块边界可能不同于 Git 的上下文片段。大量重复行会增加对齐成本，资源耗尽时保留未证项。含 NUL 的文件及子模块指针需要专项处置。生成物不能静默忽略。
 
+### 用短编号准备审核
+
+普通单批也要绑定全部适用验收项和可用规格文件。即使只实现了 R1，仍传入已确认的 R2。以下命令沿用同一组范围参数。首审可直接用 prepare 查看候选和编号。需要完整 ID、历史或跨轮复用时保留 collect 结果。
+
+```bash
+python3 -I -B "$R" prepare --worktree --spec docs/spec.md --requirement R1 --requirement R2
+python3 -I -B "$R" draft --worktree --spec docs/spec.md --requirement R1 --requirement R2
+printf '%s' "$REPORT" | python3 -I -B "$R" summary --worktree --spec docs/spec.md --requirement R1 --requirement R2
+```
+
+- `prepare` 的 index 按清单从 1 编号。文件行列出层、状态、路径及重命名前路径。block 紧随所属文件，列出旧、新行区间。先核对 basis、rules 和 hints。分支允许临时检查时可用 `prepare --target refs/remotes/origin/main --compat` 一并检查，默认不运行。
+- `draft` 生成待填的 groups、规约和行为字段。groups 每组用数字 ids，默认按文件分配，可按证据拆分或合并。填写 status、standards、specification、evidence，另行声明 blockers。不要与 single 或 assignments 混用。编号仅对同一 candidate 有效。增补范围后重新生成，不替换摘要套用旧序号。
+- `summary` 从标准输入读已填写的回执并执行 verify 的全部校验，按类型汇总总数、记录数和缺口数。缺字段可能直接报错。记录不全或仍有阻塞时退出非零。要定位缺口 ID 用 verify。两者都不签发审核结论。
+
+### 分支兼容性
+
+按授权表确认允许临时写入后，分支审核单独运行 `python3 -I -B "$R" compat --target refs/remotes/origin/main`，目标沿用 collect 的实际引用。核对输出 head、target、base。祖先关系可直接判断。分叉时在项目外临时裸仓库用本地对象运行 Git merge-tree，结束自动清理。无冲突返回 clean 和退出码 0，冲突返回 conflict、paths 和退出码 1。无法检查返回 unverified 和退出码 2。无有效 JSON 或提交不一致时同样未证。verify 不启动模拟合并，不能替代此检查。结果仅覆盖所列本地提交的默认 Git 合并。分叉时检查基线、来源和目标的各级 .gitattributes。存在 binary 宏、合并或过滤属性等无法还原的配置时保守返回未证，不运行外部驱动。
+
+### 项目规约
+
+v6 需重新 collect。分支从 meta.head 的 Git 对象取规约，工作区取实际文件。meta.rules 按路径列出 SHA-256 和 required。自动查根目录及变更前后路径各级父目录的 AGENTS.md 和 AGENTS-*.md。前者必读，后者逐份根据项目约定和业务影响判断。无规约时可省略 rules。
+
+自动清单不解析文档引用。递归核对引用、间接调用方及项目约定，其他适用规约用可重复的 `--rule docs/engineering.md` 加入必读范围，所有命令沿用相同参数。只接受项目内普通文件的相对路径。外部规则、已删除的原规则和额外宿主约束单列依据与缺口。
+
 ## 核对回执
 
 示例假设一个文件、一个变更块和两条已核实要求 R1、R2。用 collect 返回的 candidate 和 items 中的实际 ID 替换占位符。按本次清单增减，不能把需求名当作 ID。仅为已核实项填回执。只读任务用标准输入传递回执，不在项目中写文件。
@@ -31,12 +55,53 @@ printf '%s' "$REPORT" | python3 -I -B "$R" verify --target refs/remotes/origin/m
 
 `REPORT` 为回执对象。verify 必须重复采集参数，重算清单并检查主责、回执、证据字段和候选。退出码非零表示存在缺口或无法核对。`records_complete` 只表示记录齐全。证据真实性、规格完整性、跨模块行为和阻塞裁决由主审负责。
 
+### 证据与规约
+
+verify 合并空白后跨组比较 evidence。不同目录的文件或块共用相同证据，或多个同类行为的所有观察和证据完全相同，须分别补实际依据。确实由同一检查覆盖时，在相应 single、每条相关 receipt 或行为行补 `"shared":{"reason":"同一生成表逐项比对两端","locator":"对照测试名称及输出位置"}`。缺口在 evidence_gaps 按 ID 列出，不能复用。文件数量不决定分组。不同文本不能证明取证独立，主审仍需核实证据与每个入口的关联。
+
+轻量与分组格式都在顶层按路径填 `rules`。适用规约完整读取后填 `status=full`、匹配的 `sha256`、适用原因 `reason` 和可定位的条款依据 `evidence`。仅 required 为 false 且确认不适用时可填 `status=na` 和排除原因。缺失、截断、版本不符或未判定的项进入 `missing_rules`，verify 非零。以下为字段示例。工具核对声明与版本，不能证明实际阅读或判断适用性。
+
+```json
+{"rules":{"AGENTS.md":{"status":"full","sha256":"<候选文件摘要>","reason":"仓库通用约束","evidence":"第 4 节要求回归用例"},"AGENTS-UI.md":{"status":"na","reason":"仅改离线脚本，无界面影响"}}}
+```
+
+### 行为证据和阻塞依据
+
+所有输入 JSON 的同一对象内禁止重复键。回执在顶层声明 `blockers`。无拟阻塞问题写 `[]`，遗漏时 `blocker_count` 为 null，核对不完整。每项引用本次清单的 `item`，分支用 `meta.base`，工作区用 `meta.head`。同一个 `case` 对照两侧可定位证据，再说明影响。归因为新增 `new`、扩大 `expanded` 或存量 `existing`。存量阻塞另填 `requirement` 指向本次生效的 requirement 条目 ID，缺少依据时先用 --requirement 补入有效契约并重新采集。不能比较时保留未证，不能虚填无阻塞。
+
+JS/TS 通用文件的弱信号先列入 `meta.hints`。沿真实调用方判断。确认界面影响时用 `--behavior 'refresh=src/cache.ts'` 指定信号和准确路径，重新准备清单。剩余信号按文件 ID 在 `excluded_hints` 写排除理由，如“只刷新服务端缓存，无界面消费方”。无法判断时留空，计入 missing_hints。不得仅凭目录排除。JSX、TSX、Vue、Svelte 和 HTML 的信号直接形成待核实的 `behavior` 项。规则只提供线索，会有误报或遗漏。按真实入口复核，间接影响、其他平台或同文件内独立操作用可重复的 `--behavior 'focus=配置弹窗首次提交'` 等补充，所有命令传相同参数。行为 ID 和其他 ID 一样分配主责并核对两轴，另在顶层 `behaviors` 按 ID 记录每个 checks 字段的可观察结果。
+
+高风险与跨层路径由主审按适用要求补 `--behavior risk=场景` 和 `--behavior impact=契约`，可以重复，每次命令参数一致。多个独立入口分别登记。
+
+| signal | 必填观察 |
+|---|---|
+| risk | counterexample 反例，protection 保护或缺失，outcome 可观察后果 |
+| preserve | contract 应保留的契约与获准例外，scenario 输入与初始状态，baseline 旧结果，current 新结果（含相关副作用） |
+| impact | producer 写入点，consumers 直接和间接消费方，fallback 断链补查或失败兜底 |
+| focus | first 首次失败，repeat 再次失败，target 实际焦点 |
+| input | clear 清空，prefix 合法前缀，complete 完整输入，blur 失焦及保存 |
+| refresh | remote 外部失效后刷新，local 有本地编辑时的对照 |
+| submit | failure 写失败，readback 写成功读失败，repeat 重复提交 |
+
+跨层、共享契约或高后果重构由主审识别并追加 `--behavior 'preserve=旧入口重复提交'`，后续命令沿用。比如批量入口允许逐项通知，旧入口对同一请求重试仍只通知一次。对照同一请求重试前后的通知次数，不能只比较返回值。用 evidence 定位基线版本和候选依据。工具只校验已登记项的字段，不能自动发现所有重构或判断等价。确认阻塞的回归仍须填 blockers。分支 `--compat` 仅检查 Git 合并。
+
+静态可证填 `status=static` 和 `evidence` 路径。实际复现填 `reproduced`，附 `command` 和 `evidence` 实际输出。未证用 `unverified`，不适用用 `na`，两者都须写 `reason`。缺失、未证分别列为 `missing_behaviors`、`unverified`，均退出非零。无行为时可省略 behaviors。以下为顶层字段片段，替换实际 ID 和证据后并入回执。
+
+```json
+{
+  "behaviors": {"<行为ID>":{"status":"static","first":"标记尚未渲染","repeat":"已有错误标记","target":"首次停在提交按钮，再次到标题","evidence":"editor.tsx:12-20"}},
+  "blockers": [{"item":"<块ID>","base":"<基线提交>","case":"清空后逐字输入24","baseline":"旧版可输入两位，form:8","current":"首位后禁用，form:12","impact":"无法保存24","attribution":"new"}]
+}
+```
+
+`records_complete` 为真时仍须核对 `blocker_count` 和实际证据。存在阻塞不得通过。工具不能判断遗漏的发现、证据真伪和定级是否合理。
+
 ## 轻量审核
 
 主审独自完成低风险改动，且所有列出的 ID 共享同一份证据时，可用简写代替 assignments 和 receipts。把下列对象传入 verify。仍需逐项确认 ID，遗漏不会自动补齐。不同依据、分组或替代验证混用时采用完整格式。
 
 ```json
-{"candidate":"<当前摘要>","single":{"ids":["<文件ID>","<块ID>","<R1ID>","<R2ID>"],"status":"reviewed","standards":"仅改展示文案，符合项目词表","specification":"R1 标题和 R2 副标题符合已确认文案","evidence":"标题与副标题的页面快照"}}
+{"candidate":"<当前摘要>","blockers":[],"single":{"ids":["<文件ID>","<块ID>","<R1ID>","<R2ID>"],"status":"reviewed","standards":"仅改展示文案，符合项目词表","specification":"R1 标题和 R2 副标题符合已确认文案","evidence":"标题与副标题的页面快照"}}
 ```
 
 ## 分组与核对
@@ -46,6 +111,7 @@ printf '%s' "$REPORT" | python3 -I -B "$R" verify --target refs/remotes/origin/m
 ```json
 {
   "candidate": "<当前摘要>",
+  "blockers": [],
   "assignments": [{"unit":"状态转换","ids":["<文件ID>","<块ID>","<R1ID>","<R2ID>"]}],
   "receipts": [{
     "candidate":"<当前摘要>","unit":"状态转换","ids":["<文件ID>","<块ID>","<R1ID>","<R2ID>"],
@@ -58,6 +124,9 @@ printf '%s' "$REPORT" | python3 -I -B "$R" verify --target refs/remotes/origin/m
 `alternative` 还须提供 `reason` 和实际替代验证证据。保留发现、阻塞和集成结论供主审核实。确需落盘时仅使用获准的位置，避免未跟踪报告改变候选。
 
 ## 有条件地复用旧证据
+
+v6 不复用旧版回执。reuse 输出的 draft 仅含已确认记录，区别于首审的空白草稿。旧规约回执缺失、根规约或显式 --rule 变化时，全部重核。自动发现的局部规约变化时，重核其子树的旧新路径及无路径项。其余匹配仍须确认间接影响，不能确定时不复用。重新填写规约和弱信号依据。行为项进入 needs_review，draft 不带阻塞声明。按当前候选重核行为与基线后补齐，不能把 missing 为空当作完整。
+
 
 将前一次 collect 的完整输出赋给 `PREVIOUS`。
 

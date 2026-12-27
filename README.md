@@ -4,7 +4,7 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 换机器时可同步工作流和个人偏好。项目规则、操作权限和日志访问范围以当前环境为准。
 
-[首次安装](#新机器开始使用) · [常用指令](#日常使用) · [流程图](docs/playbooks.md) · [CR 快捷指令](#当前分支快捷指令) · [分批验收](#分批交付) · [中途纠偏](#任务中途纠偏) · [复盘](#从复盘到修复) · [规则审计](#规则审计和效果评估)
+[首次安装](#新机器开始使用) · [常用指令](#日常使用) · [设计目标与原则](docs/design.md#设计目标) · [流程图](docs/playbooks.md) · [CR 快捷指令](#当前分支快捷指令) · [分批验收](#分批交付) · [中途纠偏](#任务中途纠偏) · [复盘](#从复盘到修复) · [规则审计](#规则审计和效果评估)
 
 ## 日常使用
 
@@ -28,6 +28,12 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 **设计完成后会停下。** 只说“方案通过”不会开始实施。需要开工时，明确说“方案确认，开始实施”，并说明范围。换会话后可沿用有出处且前提未变的业务决定，操作授权需重新确认。
 
+### 界面开发和评审
+
+沿用现有指令。界面任务按需进入[交互设计与实施](skills/delivery-mode/frontend/interaction.md)、[界面审核](skills/delivery-mode/frontend/review.md)和[验证](skills/delivery-mode/frontend/verification.md)。例如，审核编辑器时会追踪逐次输入、焦点与刷新后的草稿，区分代码可证的结果和实际操作证据。
+
+适用于网页、移动端和桌面应用。沿用各项目自己的组件、测试工具和验收约束。无需安装指定浏览器或新增技能入口。视觉方案比较和像素等价验证按任务分别启用。
+
 ## 当前分支快捷指令
 
 | 目标 | Codex | Qoder |
@@ -49,7 +55,7 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 **会改哪些东西？**
 
-- `cr` 不改项目文件。主审可运行确认安全的离线单测、编译、类型检查和只检查的 Lint，仅在隔离或独立输出目录产生常规产物。副作用不明时只做静态核实。
+- `cr` 不改项目文件。主审可运行确认安全的离线单测、编译、类型检查和只检查的 Lint，按[授权表](skills/delivery-mode/gates.md)可在项目外隔离运行最小临时回归测试和 Git 冲突检查。副作用不明时只做静态核实。
 - `cr-fix` 只修已证实、值得修且在授权范围内的问题，可修改必要测试和文档，也可按项目规范做本地检查点提交。遇到新业务取舍时暂停相关修改。
 - 两者都不授权派工、推送、创建 PR、合并或部署。“提 CR 合并到 develop”是单独的交付请求，受项目 Git 约定和[授权表](skills/delivery-mode/gates.md)约束。
 
@@ -70,7 +76,9 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 | 核实别人提出的 CR 意见 | `$delivery-mode 只核实下面这些 CR 意见，区分误报、值得修和可延期的问题，先不修改。` |
 | 只复验上轮修复 | `$delivery-mode 复验上轮修复，检查原问题是否消失、是否引入新问题。` |
 
-审核分别核对业务目标和工程规范。发现方案、实现或测试不一致时，先判断应改哪一方。详见[双向核实规则](skills/delivery-mode/playbooks/review-deviation.md)、[架构判断](skills/delivery-mode/architecture.md)和[审核范围与证据复用](docs/review-scope.md)。
+审核分别核对业务目标和工程规范。完整读取候选版本的适用项目规约，逐份记录依据。仅有关键词检索结果时工程审核不能通过。发现方案、实现或测试不一致时，先判断应改哪一方。详见[双向核实规则](skills/delivery-mode/playbooks/review-deviation.md)、[架构判断](skills/delivery-mode/architecture.md)和[审核范围与证据复用](docs/review-scope.md)。
+
+重构直接用 `cr`。纯重构核对原有行为是否保持。新增功能同时改写旧路径时，分别验证获准的变化和旧调用方仍依赖的行为。例如新增批量排序，还要检查旧入口是否仍保留输入顺序。
 
 ### 任务中途纠偏
 
@@ -115,8 +123,13 @@ $delivery-mode 采纳候选 1，允许修改对应模块和回归测试。用历
 | `$automate-delivery audit` | 检查 DeliveryKit 自有规则的重复、冲突、加载成本和可用代码替代的约束 |
 | `$automate-delivery audit delivery-mode` | 限定交付技能及共用说明，也可指定 `automate-delivery` |
 | `$automate-delivery eval` | 对照原规则评估审计候选，缺少独立回放时标明未证 |
+| `$automate-delivery eval design` | 准备 8 个方案案例，核对已有的独立裁决 |
+| `$automate-delivery eval cr` | 准备 15 个 CR 案例，检查已知漏报与干扰项 |
+| `$automate-delivery eval compare` | 对照两版同条件记录，列出退化项和成本变化 |
 
-这两个入口不读取会话日志。审计按[改进价值](#从复盘到修复)列出全部有效建议，采纳另行授权。只想看文件大小、重复句位置和失效链接时，在仓库根目录执行 `python3 -I -B tools/rule_audit.py`。脚本只提供线索，语义裁决由[规则审计](skills/automate-delivery/rules.md)完成。
+[标准案例与离线评分](docs/evaluation.md#标准案例与离线评分)提供题目、判据和命令。没有独立结果时只准备材料，不自动调用模型。
+
+审计和评测均不读取会话日志。审计按[改进价值](#从复盘到修复)列出全部有效建议，采纳另行授权。只想看文件大小、重复句位置和失效链接时，在仓库根目录执行 `python3 -I -B tools/rule_audit.py`。脚本只提供线索，语义裁决由[规则审计](skills/automate-delivery/rules.md)完成。
 
 ## 新机器开始使用
 

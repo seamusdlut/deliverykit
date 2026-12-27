@@ -66,9 +66,9 @@ macOS 也可双击 `Install-DeliveryKit.command`。安装程序先查找上游�
 
 从旧版升级时，在原安装目录运行 `python3 -I -B tools/bootstrap.py install --offline`（专用目录加 `--host qoder`）。安装器只清理指向本仓库旧路径的失效链接，保留 pstack 和其他来源的同名入口。重新打开会话后使用新名称。
 
-以下清单按 [pstack 锁定提交 `8b6f0a1f`](https://github.com/backnotprop/pstack/tree/8b6f0a1f7f2bb11009816b76701f03ed5ebb56c7/skills) 的 36 个非原则入口和 24 个原则入口整理。DeliveryKit 内部按需读取 16 段 pstack 方法和 24 条原则，无需注册对应入口。更新 [upstream.lock](../upstream.lock) 时，按新提交中的 `skills/*/SKILL.md` 复核清单与依赖。
+以下清单按 [pstack 锁定提交 `8b6f0a1f`](https://github.com/backnotprop/pstack/tree/8b6f0a1f7f2bb11009816b76701f03ed5ebb56c7/skills) 的 36 个非原则入口和 24 个原则入口整理。DeliveryKit 内部按需读取 18 段 pstack 方法和 24 条原则，无需注册对应入口。更新 [upstream.lock](../upstream.lock) 时，按新提交中的 `skills/*/SKILL.md` 复核清单与依赖。
 
-**怎么看融合标记**　36 个非原则入口中，有 11 个已融入 DeliveryKit。表中的“交付”指 `delivery-mode`，“复盘”指 `automate-delivery`。点击名称可查看触发规则。
+**怎么看融合标记**　36 个非原则入口中，有 12 个已融入 DeliveryKit。表中的“交付”指 `delivery-mode`，“复盘”指 `automate-delivery`。点击名称可查看触发规则。
 
 - **已融入**表示默认入口已引用表中列出的方法。只需这部分能力就不用另装。要直接运行原生技能的其他步骤，再按安装建议选择。
 - **未引用**表示默认入口没有直接读取该技能的原文。即使已有相似能力，如流程调查与 `how`，也按未引用标记。
@@ -134,7 +134,7 @@ python3 -I -B tools/install.py doctor pstack
 | `automate-me` | **已融入** · [复盘](../skills/automate-delivery/SKILL.md) · 仅提取历史行为线索 | 通过访谈或指定历史材料起草个人模式 | 优先用[适配入口](#个人模式与文字校对)。只复盘交付用 `automate-delivery` |
 | `correct` | **已融入** · [复盘](../skills/automate-delivery/SKILL.md) · 重复错误归因；[交付](../skills/delivery-mode/playbooks/implement.md) · 采纳后验证防护 | 独立排查反复出现的工程错误并建立防护 | 原版涉及修复、提交和规则表维护。只要候选时用 `automate-delivery` |
 | `show-me-your-work` | 未引用 | 长任务需要逐条保存决策、理由和证据 | 会写 TSV 文件，先确认保存位置和提交范围 |
-| `create-verification-skill` | 未引用 | 为项目建立按用户路径操作应用的验证技能 | 需写入项目并运行应用，先准备隔离数据 |
+| `create-verification-skill` | **已融入** · [交付](../skills/delivery-mode/frontend/verification.md) · 仅复用验证入口调查 | 为项目建立按用户路径操作应用的验证技能 | 需写入项目并运行应用，先准备隔离数据 |
 | `maintain-verification-skill` | 未引用 | 更新已有验证技能和功能清单 | 涉及并行检查、实际操作应用，可能创建 PR，逐项核对授权 |
 | `create-formal-verification-skill` | 未引用 | 为高风险且难用普通测试覆盖的逻辑创建形式化验证技能 | 先选定验证目标、工具和允许写入的目录 |
 | `maintain-formal-verification-skill` | 未引用 | 代码变化后更新模型、验证程序或性质并重跑 | 依赖已有验证资产，核对原契约，避免跟着错误实现改预期 |
@@ -145,7 +145,7 @@ python3 -I -B tools/install.py doctor pstack
 
 | 原生入口 | DeliveryKit 融合情况 | 功能与不建议常驻的原因 | 建议做法 |
 |---|---|---|---|
-| `poteto-mode` | **已融入** · [交付](../skills/delivery-mode/SKILL.md) · 调查、实施拆分、原型、分批计划；[复盘](../skills/automate-delivery/rules.md) · `eval` 对照评估 | 完整个人研发模式，会引入另一套任务路由与交付流程 | 用 `delivery-mode` 统一编排 |
+| `poteto-mode` | **已融入** · [交付](../skills/delivery-mode/SKILL.md) · 调查、实施拆分、原型、分批计划、视觉等价验证；[复盘](../skills/automate-delivery/rules.md) · `eval` 对照评估 | 完整个人研发模式，会引入另一套任务路由与交付流程 | 用 `delivery-mode` 统一编排 |
 | `setup-pstack` | 未引用 | 为各角色配置模型和推理预算，会写入持续生效的规则 | 仅在独立使用 pstack 时配置 |
 | `figure-it-out` | 未引用 | 为复杂迁移等任务另建执行计划、实验循环与决策记录 | 优先用现有设计、分批计划与验收流程 |
 | `reflect` | **已融入** · [复盘](../skills/automate-delivery/SKILL.md) · 筛选长期有效的改进建议 | 从当前会话提炼技能修改，原版涉及读取完整记录和修改副本 | 用 `automate-delivery` 先提出候选 |

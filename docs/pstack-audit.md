@@ -22,7 +22,7 @@
 | technical-writing | `skills/technical-writing/SKILL.md` | `# Technical writing` → `## Make statements load one at a time` | 面向读者的文档区分解释、操作、查阅和教程。项目固定模板优先，PR 与提交信息只取通用表达要求 |
 | blast-radius | `skills/blast-radius/SKILL.md` | `2. Find the one fact` → `5. Prove the one fact` | 仅在跨边界变更或高后果小补丁时寻找关键前提与隐性消费者。如何取证由当前权限和项目决定 |
 
-起点包含，终点不含。EOF 表示文件末尾。technical-writing 需要 unslop，两者同一委托去重。blast-radius 只读风险识别段，省略原版自动写脚本、运行与多模型派工。原有 13 项见[版本比较](upstream-comparison-2026-12-26.md)。该轮合计 pstack 10 项、Superpowers 4 项、Matt 2 项，原则另计。当前锁另增 interrogate、plan-scope、grilling、correct-proof、history-mining 并扩大 prototype 和 correct，另引入 builder-check、code-quality、plan-deviation、review-standards、review-spec 和 codebase-design，分批时还引用 multi-phase-plan 与 task-reviewer，规则审计和评估另用 no-prose 与 eval，合计 16 + 9 + 6 段。下文历史比较仍按当时的样本统计。
+起点包含，终点不含。EOF 表示文件末尾。technical-writing 需要 unslop，两者同一委托去重。blast-radius 只读风险识别段，省略原版自动写脚本、运行与多模型派工。原有 13 项见[版本比较](upstream-comparison-2026-12-26.md)。该轮合计 pstack 10 项、Superpowers 4 项、Matt 2 项，原则另计。当前锁另增 interrogate、plan-scope、grilling、correct-proof、history-mining 并扩大 prototype 和 correct，另引入 builder-check、code-quality、plan-deviation、review-standards、review-spec 和 codebase-design，分批时还引用 multi-phase-plan 与 task-reviewer，规则审计和评估另用 no-prose 与 eval，界面任务按需引用 ui-verification、visual-parity、visual-companion、ui-prototype 和 ui-reproduction，合计 18 + 10 + 8 段。下文历史比较仍按当时的样本统计。
 
 **任务示例。** “审核一个字段由可空改成必填的 PR”。双轴审核确认规格和项目标准。影响分析再问“旧客户端或历史记录是否仍会缺这个字段”。查旧请求样本、接口反序列化、历史数据和上线顺序。在获准范围用缺字段样例验证。若只看到新版调用者传值，就只报告新版路径已查，不能宣布所有旧版本兼容。项目已有影响分析工具时，复用其结果，再补查跨语言调用、历史数据和部署顺序。全程算同一轮。
 
@@ -39,7 +39,8 @@
 | authoring-a-skill、eval | DeliveryKit 维护 | 结构检查加正反用例。仅影响实际行为的改动做配对回放，不为每句措辞启动评委 |
 | opening-a-pr、babysit、shipping | 交付 | 创建、查询、持续跟进与合并分别判断。查询 PR 不启动自动修复，提 CR 不合并 |
 | autonomous-run、autopilot-full、autopilot-stack | 不自动接入 | 长任务沿用授权和停止条件。即使禁止合并的 stack 也可能推送与建 PR |
-| visual-parity、worktree-cleanup | 另行任务 | 遵守项目人工 UI 验收限制，空间清理不随任务结束执行 |
+| ui-verification、visual-parity | 界面验证 | 按需选验证入口，明确要求等价时查基线，保留项目人工验收 |
+| worktree-cleanup | 另行任务 | 空间清理不随任务结束执行 |
 
 ## 4. 值得留在已有步骤中的经验
 

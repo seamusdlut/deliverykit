@@ -107,7 +107,7 @@ class Checks(unittest.TestCase):
     def test_05_methods(self):
         data = u.load(LOCK)
         u.verify(data)
-        self.assertEqual(len(data['methods']),31)
+        self.assertEqual(len(data['methods']),36)
         for name,item in data['methods'].items():
             repo = item['source']
             ref = data['sources'][repo]['commit']
@@ -574,7 +574,7 @@ class Checks(unittest.TestCase):
         candidate=scope['candidate']
         receipt=dict(unit='one',candidate=candidate,ids=keys[:],standards='rule',specification='R1',
                      status='reviewed',evidence='a:1-3')
-        report=dict(candidate=candidate,assignments=[dict(unit='one',ids=keys)],receipts=[receipt])
+        report=dict(candidate=candidate,blockers=[],assignments=[dict(unit='one',ids=keys)],receipts=[receipt])
         self.assertTrue(self.scope('verify',*options,data=report)['records_complete'])
         receipt['ids'].pop(1)
         self.assertEqual(self.scope('verify',*options,data=report,code=1)['missing'],[keys[1]])
@@ -672,7 +672,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(len(keys),100)
         assigned=[dict(unit='A',ids=keys[:99]),dict(unit='B',ids=keys[99:])]
         candidate=scope['candidate']
-        report=dict(candidate=candidate,assignments=assigned,receipts=[
+        report=dict(candidate=candidate,blockers=[],assignments=assigned,receipts=[
             dict(**assigned[0],candidate=candidate,status='reviewed',standards='policy',
                  specification='empty files',evidence='batch A')])
         self.assertEqual(self.scope('verify',data=report,code=1)['missing'],keys[99:])
@@ -682,7 +682,7 @@ class Checks(unittest.TestCase):
         self.assertNotEqual(self.scope()['candidate'],candidate)
 
     def prior(self, scope):
-        return dict(previous=scope,report=dict(candidate=scope['candidate'],single=dict(
+        return dict(previous=scope,report=dict(candidate=scope['candidate'],blockers=[],single=dict(
             ids=[i['id'] for i in scope['items']],status='reviewed',standards='policy',
             specification='R1',evidence='check R1')))
 
@@ -730,6 +730,7 @@ class Checks(unittest.TestCase):
         draft=confirmed['draft']
         self.scope('verify',*g3,data=draft,code=1)
         history=dict(unit='history',ids=confirmed['missing'])
+        draft['blockers']=[]
         draft['assignments'].append(history)
         draft['receipts'].append(dict(**history,candidate=draft['candidate'],status='reviewed',
                                       standards='G3',specification='R1',evidence='feature commit'))
@@ -1050,6 +1051,526 @@ class Checks(unittest.TestCase):
         report=entry.split('## '+section)[1]
         for phrase in ('高价值','中价值','低价值','逐项','不设数量上限','证据不足','另案授权'):
             self.assertIn(phrase,report)
+
+    def test_50_ui_routes(self):
+        routes = {
+            'design': 'interaction', 'review-design': 'interaction',
+            'implement': 'interaction', 'review-code': 'review',
+            'review-verification': 'verification', 'prototype': 'verification',
+            'delivery': 'verification',
+        }
+        for book,topic in routes.items():
+            with self.subTest(book=book):
+                text=(MODE/'playbooks'/(book+'.md')).read_text()
+                self.assertIn('(../frontend/'+topic+'.md)',text)
+        for book in ('SKILL','playbooks/investigate'):
+            self.assertNotIn('frontend/',(MODE/(book+'.md')).read_text())
+        import package
+        shipped=set(package.sources())
+        for topic in set(routes.values()):
+            path=MODE/'frontend'/(topic+'.md')
+            self.assertIn(path,shipped)
+            self.assertNotRegex(path.read_text(),r'(?i)(?:localhost:\d+|/Users/|/home/|/workspace/|127\.0\.0\.1:)')
+        for book in ('interaction','review'):
+            self.assertIn('(verification.md)',(MODE/'frontend'/(book+'.md')).read_text())
+
+    def test_51_ui_methods(self):
+        methods=u.load(LOCK)['methods']
+        for name,source,book,marker in [
+            ('visual-companion','superpowers','playbooks/design','UI mockups'),
+            ('ui-prototype','mattpocock-skills','playbooks/prototype','structurally different'),
+            ('ui-verification','pstack','frontend/verification','**Drive:**'),
+            ('ui-reproduction','mattpocock-skills','frontend/verification','Headless browser script'),
+            ('visual-parity','pstack','frontend/verification','image diff'),
+        ]:
+            with self.subTest(method=name):
+                self.assertIn(name,methods)
+                self.assertRegex((MODE/(book+'.md')).read_text(),r'(?<!不)读 '+re.escape(name)+r'(?![a-z-])')
+                item=methods[name]
+                self.assertEqual(item['source'],source)
+                ref=u.load(LOCK)['sources'][source]['commit']
+                raw=u.git(source,'show',ref+':'+item['path'])
+                self.assertIn(marker.encode(),u.select(raw,item['selector']))
+
+    def test_52_behavior(self):
+        git=self.review_repo()
+        (self.project/'editor.tsx').write_text(
+            'setAttempted(true);\nfield?.focus();\n<Input disabled={invalid} />\n'
+            'setMediaPreviewUrl(fresh.mediaPreviewUrl);\nawait apiPatch(path, draft);\n')
+        (self.project/'editor.spec.tsx').write_text('input.focus();')
+        git('add','.')
+        git('commit','-m','edit')
+        scope=self.scope()
+        report=self.prior(scope)['report']
+        # A signed file and all its hunks used to suffice despite no focus observation.
+        result=self.scope('verify',data=report,code=1)
+        items={i['signal']:i for i in scope['items'] if i['kind']=='behavior'}
+        self.assertEqual(set(items),{'focus','input','refresh','submit'})
+        self.assertEqual(set(result['missing_behaviors']),{i['id'] for i in items.values()})
+        rows=report['behaviors']={i['id']:dict(status='na',reason='fixture only') for i in items.values()}
+        focus=rows[items['focus']['id']]=dict(status='static',evidence='editor.tsx:1-2',
+            repeat='title marked invalid',target='title')
+        self.scope('verify',data=report,code=1)
+        focus['first']='DOM still has no invalid field'
+        self.assertTrue(self.scope('verify',data=report)['records_complete'])
+        focus['status']='reproduced'
+        self.scope('verify',data=report,code=1)
+        focus['command']='component test: first click'
+        self.scope('verify',data=report)
+        rows[items['focus']['id']]=dict(status='unverified',reason='device unavailable')
+        self.assertEqual(self.scope('verify',data=report,code=1)['unverified'],[items['focus']['id']])
+        req=dict(previous=scope,report=report)
+        draft=self.scope('reuse',data=req)
+        self.assertIn(items['focus']['id'],draft['needs_review'])
+        self.assertNotIn('blockers',draft['draft'])
+        extra=self.scope('collect','--target','base','--behavior','focus=indirect dialog')
+        self.assertNotEqual(extra['candidate'],scope['candidate'])
+        self.assertEqual(sum(i['kind']=='behavior' for i in extra['items']),5)
+
+    def test_53_blockers(self):
+        git=self.review_repo()
+        (self.project/'a').write_text('offer link')
+        git('commit','-am','offer')
+        scope=self.scope()
+        report=self.prior(scope)['report']
+        report.pop('blockers',None)
+        self.scope('verify',data=report,code=1)
+        finding=dict(item=scope['items'][0]['id'],case='offer returned as STANDARD',
+                     baseline='coupon omitted',current='coupon omitted',impact='same omission',
+                     attribution='existing',base=scope['meta']['base'])
+        report['blockers']=[finding]
+        self.scope('verify',data=report,code=1)
+        finding['requirement']='not in scope'
+        self.scope('verify',data=report,code=1)
+        options=['--target','base','--requirement','AC7']
+        bound=self.scope('collect',*options)
+        comparison=self.prior(bound)['report']
+        comparison['blockers']=[dict(finding,requirement=bound['items'][-1]['id'])]
+        self.assertEqual(self.scope('verify',*options,data=comparison)['blocker_count'],1)
+        finding.pop('requirement')
+        finding.update(attribution='expanded',current='also loses redemption link',impact='wrong link')
+        self.scope('verify',data=report)
+        for key,value in [('base',scope['meta']['head']),('item','stale'),('case',' '),
+                          ('baseline',''),('current',''),('impact',''),('attribution','unknown')]:
+            with self.subTest(key=key):
+                self.scope('verify',data=dict(report,blockers=[dict(finding,**{key:value})]),code=1)
+        report['blockers']=[]
+        self.scope('verify',data=report)
+
+    def test_54_worktree_behavior(self):
+        self.review_repo()
+        (self.project/'compose.tsx').write_text('if (persisted) setRefreshError(message);')
+        scope=self.scope('collect','--worktree')
+        item=next(i for i in scope['items'] if i.get('signal')=='submit')
+        report=self.prior(scope)['report']
+        report['behaviors']={item['id']:dict(status='static',evidence='compose.tsx:1',
+            failure='patch fails',readback='saved, waiting for refresh',repeat='retry refresh only')}
+        report['blockers']=[dict(item=item['id'],base=scope['meta']['head'],case='offline',
+            baseline='no warning',current='wrong warning',impact='misleading',attribution='new')]
+        self.assertEqual(self.scope('verify','--worktree',data=report)['blocker_count'],1)
+        report['behaviors'][item['id']].pop('repeat')
+        self.scope('verify','--worktree',data=report,code=1)
+
+    def test_55_review_rules(self):
+        git=self.review_repo()
+        web=self.project/'apps/web'
+        web.mkdir(parents=True)
+        for name in ('AGENTS.md','AGENTS-UI.md','AGENTS-MONEY.md','apps/AGENTS.md','apps/web/AGENTS.md'):
+            (self.project/name).write_text('rule '+name)
+        (web/'panel').write_text('before')
+        git('add','.')
+        git('commit','-m','rules')
+        git('branch','policy')
+        (web/'panel').write_text('after')
+        git('commit','-am','change')
+        args=['--target','policy']
+        scope=self.scope('collect',*args)
+        report=self.prior(scope)['report']
+        # PR 239: signed files and blocks, but only keyword extracts of project rules.
+        missing=self.scope('verify',*args,data=report,code=1)['missing_rules']
+        self.assertEqual(set(missing),{'AGENTS.md','AGENTS-UI.md','AGENTS-MONEY.md',
+                                      'apps/AGENTS.md','apps/web/AGENTS.md'})
+        rules=report['rules']={name:dict(status='full',sha256=row['sha256'],reason='panel',evidence='section 1')
+                               for name,row in scope['meta']['rules'].items()}
+        rules['AGENTS-MONEY.md']=dict(status='na',reason='no money path')
+        rules['AGENTS-UI.md']['status']='partial'
+        self.assertEqual(self.scope('verify',*args,data=report,code=1)['missing_rules'],['AGENTS-UI.md'])
+        rules['AGENTS-UI.md']['status']='full'
+        root=rules['AGENTS.md']
+        rules['AGENTS.md']=dict(status='na',reason='injected')
+        self.scope('verify',*args,data=report,code=1)
+        rules['AGENTS.md']=root
+        (self.project/'AGENTS.md').write_text('local changes')
+        self.assertTrue(self.scope('verify',*args,data=report)['records_complete'])
+        root['sha256']='stale'
+        self.scope('verify',*args,data=report,code=1)
+
+    def test_56_worktree_rules(self):
+        self.review_repo()
+        (self.project/'AGENTS.md').write_text('see policy.md')
+        (self.project/'policy.md').write_text('one')
+        args=['--worktree','--rule','policy.md']
+        scope=self.scope('collect',*args)
+        req=self.prior(scope)
+        report=req['report']
+        report['rules']={name:dict(status='full',sha256=row['sha256'],reason='local',evidence='line 1')
+                         for name,row in scope['meta']['rules'].items()}
+        self.assertEqual(set(report['rules']),{'AGENTS.md','policy.md'})
+        self.assertTrue(self.scope('verify',*args,data=report)['records_complete'])
+        draft=self.scope('reuse',*args,data=req)['draft']
+        self.assertNotIn('rules',draft)
+        (self.project/'policy.md').write_text('two')
+        self.scope('verify',*args,data=report,code=1)
+        self.scope('collect','--worktree','--rule','../policy.md',code=1)
+        (self.project/'link.md').symlink_to('policy.md')
+        self.scope('collect','--worktree','--rule','link.md',code=1)
+
+    def test_57_shared_evidence(self):
+        git=self.review_repo()
+        for directory in ('web','api'):
+            (self.project/directory).mkdir()
+            (self.project/directory/'labels').write_text('new')
+        git('add','.')
+        git('commit','-m','two modules')
+        scope=self.scope()
+        request=self.prior(scope)
+        report=request['report']
+        gaps=self.scope('verify',data=report,code=1)['evidence_gaps']
+        self.assertEqual(set(gaps),set(report['single']['ids']))
+        self.assertFalse(self.scope('reuse',data=request)['needs_confirmation'])
+        report['single']['shared']=dict(reason='same generated label table',locator='compare labels: web vs api')
+        self.assertTrue(self.scope('verify',data=report)['records_complete'])
+        row=report.pop('single')
+        row.pop('shared')
+        keys=row.pop('ids')
+        report['assignments']=[dict(unit=str(i),ids=keys[i:i+2]) for i in (0,2)]
+        report['receipts']=[dict(**row,**unit,candidate=scope['candidate']) for unit in report['assignments']]
+        report['receipts'][1]['evidence']='  check   R1 '
+        self.scope('verify',data=report,code=1)
+        report['receipts'][1]['evidence']='api/labels:1'
+        self.scope('verify',data=report)
+
+    def test_58_independent_observations(self):
+        self.review_repo()
+        opts=['--worktree','--behavior','risk=order','--behavior','impact=wire',
+              '--behavior','input=amount','--behavior','input=delay']
+        scope=self.scope('collect',*opts)
+        report=self.prior(scope)['report']
+        rows=report['behaviors']={}
+        for item in scope['items']:
+            rows[item['id']]=dict(status='static',evidence='form:20',
+                                  **{k:'observed '+k for k in item['checks']})
+        result=self.scope('verify',*opts,data=report,code=1)
+        self.assertEqual(len(result['evidence_gaps']),2)
+        fields={i['subject']:rows[i['id']] for i in scope['items']}
+        fields['amount']['evidence']='discount:40'
+        self.scope('verify',*opts,data=report)
+        fields['wire'].pop('consumers')
+        self.scope('verify',*opts,data=report,code=1)
+        fields['wire']['consumers']='client:20'
+        fields['order'].pop('counterexample')
+        self.scope('verify',*opts,data=report,code=1)
+
+    def test_59_compatibility(self):
+        git=self.review_repo()
+        (self.project/'a').write_text('feature\n')
+        git('commit','-am','feature')
+        git('checkout','base')
+        (self.project/'other').write_text('independent')
+        git('add','.')
+        git('commit','-m','target')
+        git('checkout','topic')
+        def state():
+            return (git('show-ref'),git('ls-files','--stage'),git('status','--porcelain'),
+                    sorted(p.relative_to(self.project) for p in (self.project/'.git/objects').rglob('*')))
+        before=state()
+        result=self.scope('compat')
+        self.assertEqual(result['status'],'clean')
+        self.assertEqual(result['head'],git('rev-parse','HEAD').decode().strip())
+        self.assertEqual(before,state())
+        git('checkout','base')
+        (self.project/'a').write_text('target\n')
+        git('commit','-am','conflict')
+        git('checkout','topic')
+        (self.project/'a').write_text('unsaved')
+        before=state()
+        result=self.scope('compat',code=1)
+        self.assertEqual(result['status'],'conflict')
+        self.assertIn('a',result['paths'])
+        self.assertEqual(before,state())
+        self.assertEqual((self.project/'a').read_text(),'unsaved')
+        git('config','merge.custom.driver','false')
+        self.assertEqual(self.scope('compat',code=2)['status'],'unverified')
+        self.scope('compat','--worktree',code=1)
+
+    def test_60_review_ownership(self):
+        gates=(MODE/'gates.md').read_text()
+        for phrase in ('项目外','临时回归测试','不连接数据库','清理','只看静态代码'):
+            self.assertIn(phrase,gates)
+        self.assertNotIn('不授权另写脚本',(MODE/'frontend/verification.md').read_text())
+        code=(MODE/'playbooks/review-code.md').read_text()
+        for phrase in ('compat','evidence_gaps','工程检查','源码','impact=','risk='):
+            self.assertIn(phrase,code)
+        retro=(ROOT/'skills/automate-delivery/SKILL.md').read_text()
+        for phrase in ('归属','项目规约','项目工具','DeliveryKit'):
+            self.assertIn(phrase,retro)
+
+
+    def test_61_merge_attributes(self):
+        git=self.review_repo()
+        (self.project/'a').write_text('ONE\nmiddle\nlast\n')
+        git('commit','-am','topic')
+        git('checkout','base')
+        (self.project/'a').write_text('first\nmiddle\nLAST\n')
+        git('commit','-am','base')
+        git('checkout','topic')
+        for ref,pattern in [('topic','binary'),('base','-merge'),('topic','merge=union')]:
+            git('checkout',ref)
+            attrs=self.project/'nested/.gitattributes'
+            attrs.parent.mkdir(exist_ok=True)
+            attrs.write_text('a '+pattern+'\n')
+            git('add','.')
+            git('commit','-m',pattern)
+            git('checkout','topic')
+            self.assertEqual(self.scope('compat',code=2)['status'],'unverified')
+            self.assertEqual(self.scope('prepare','--target','base','--compat',code=2)
+                             ['compatibility']['status'],'unverified')
+            git('checkout',ref)
+            git('rm','nested/.gitattributes')
+            git('commit','-m','restore')
+            git('checkout','topic')
+        self.assertEqual(self.scope('prepare','--target','base','--compat')['compatibility']['status'],'clean')
+
+    def test_62_local_rule_impact(self):
+        git=self.review_repo()
+        for d in ('api','web'):
+            (self.project/d).mkdir()
+            (self.project/d/'x').write_text('change')
+        git('add','.')
+        git('commit','-m','change')
+        old=self.scope()
+        req=self.prior(old)
+        req['report']['single']['shared']=dict(reason='same labels',locator='test')
+        (self.project/'web/AGENTS.md').write_text('web')
+        git('add','.')
+        git('commit','-m','local policy')
+        result=self.scope('reuse',data=req)
+        self.assertEqual(set(result['needs_confirmation']),{i['id'] for i in old['items'][:2]})
+        req['confirm']=[self.confirmation(req,result)]
+        self.assertEqual(len(self.scope('reuse',data=req)['draft']['receipts']),1)
+        req.pop('confirm')
+        self.assertFalse(self.scope('reuse','--target','base','--rule','web/AGENTS.md',data=req)['needs_confirmation'])
+        (self.project/'AGENTS.md').write_text('global')
+        git('add','.')
+        git('commit','-m','root policy')
+        self.assertFalse(self.scope('reuse',data=req)['needs_confirmation'])
+
+    def test_63_signal_triage(self):
+        self.review_repo()
+        (self.project/'cache.ts').write_text('function refresh() {}')
+        scope=self.scope('collect','--worktree')
+        self.assertFalse(any(i['kind']=='behavior' for i in scope['items']))
+        key=scope['items'][0]['id']
+        self.assertEqual(scope['meta']['hints'][key],['refresh'])
+        report=self.prior(scope)['report']
+        self.assertEqual(self.scope('verify','--worktree',data=report,code=1)['missing_hints'],[key])
+        report['excluded_hints']={key:'cache only, no UI consumers'}
+        self.assertTrue(self.scope('verify','--worktree',data=report)['records_complete'])
+        opts=['--worktree','--behavior','refresh=cache.ts']
+        promoted=self.scope('collect',*opts)
+        self.assertFalse(promoted['meta']['hints'])
+        self.assertTrue(self.scope('summary',*opts,data=self.prior(promoted)['report'],code=1)['missing_behaviors'])
+
+    def test_64_review_commands(self):
+        git=self.review_repo()
+        (self.project/'a').write_text('changed')
+        git('commit','-am','change')
+        scope=self.scope()
+        plan=self.scope('prepare')
+        self.assertEqual(plan['candidate'],scope['candidate'])
+        self.assertNotIn('compatibility',plan)
+        draft=self.scope('draft')
+        self.assertNotIn('blockers',draft)
+        self.scope('verify',data=draft,code=1)
+        row=draft['groups'][0]
+        row.update(status='reviewed',evidence='a:1',standards='policy',specification='R1')
+        self.assertIsNone(self.scope('summary',data=draft,code=1)['blocker_count'])
+        draft['blockers']=[]
+        self.assertTrue(self.scope('summary',data=draft)['records_complete'])
+        self.assertTrue(self.scope('reuse',data=dict(previous=scope,report=draft))['needs_confirmation'])
+        draft['blockers']=[dict(item=scope['items'][0]['id'],base=scope['meta']['base'],
+            case='input',baseline='before',current='now',impact='loss',attribution='new')]
+        result=self.scope('summary',data=draft,code=1)
+        self.assertTrue(result['records_complete'])
+        self.assertEqual(result['blocker_count'],1)
+        raw=json.dumps(draft)
+        for invalid in (raw[:-1]+',"blockers":[]}',raw.replace('"impact":','"impact":"other","impact":')):
+            proc=subprocess.run([sys.executable,'-I','-B',str(ROOT/'tools/review_scope.py'),
+                                 'summary','--target','base'],cwd=self.project,
+                                input=invalid.encode(),capture_output=True)
+            self.assertNotEqual(proc.returncode,0)
+            self.assertIn(b'duplicate JSON key',proc.stderr)
+        row['ids']=[0]
+        self.scope('verify',data=draft,code=1)
+        self.scope('prepare','--worktree','--compat',code=1)
+        (self.project/'a').write_text('next')
+        git('commit','-am','next')
+        self.scope('summary',data=draft,code=1)
+
+    def test_65_documented_upstreams(self):
+        data=u.load(LOCK)
+        methods=data['methods']
+        labels={'pstack':'pstack','superpowers':'Superpowers','mattpocock-skills':'Matt'}
+        design=(ROOT/'docs/design.md').read_text()
+        routes=design.split('### 7.2 ')[1].split('\n\n同一个问题')[0]
+        self.assertCountEqual(re.findall(r'^\| (\w+) ([a-z0-9-]+)',routes,re.M),
+                              [(labels[m['source']],key) for key,m in methods.items()])
+        self.assertIn(f"{len(methods)} 段上游方法引用",design)
+        install_doc=(ROOT/'docs/installation.md').read_text()
+        fragments=[m for m in methods.values() if m['source']=='pstack']
+        entries={m['path'].split('/')[1] for m in fragments}
+        self.assertIn(f"{len(fragments)} 段 pstack 方法",install_doc)
+        self.assertIn(f"{len(entries)} 个已融入",install_doc)
+        self.assertCountEqual(re.findall(r'^\| `([a-z0-9-]+)` \| \*\*已融入\*\*',install_doc,re.M),entries)
+        self.assertIn(data['sources']['pstack']['commit'],install_doc)
+
+    def test_66_evaluation_cases(self):
+        import evaluate as ev
+        import package
+        cmd=ROOT/'tools/evaluate.py'
+        rules,_=ev.suite('all')
+        self.assertEqual(len(rules),23)
+        self.assertEqual(len(ev.suite('design')[0]),8)
+        self.assertEqual(len(ev.suite('cr')[0]),15)
+        self.assertIn(f"准备 {len(ev.suite('cr')[0])} 个 CR 案例",(ROOT/'README.md').read_text())
+        for bad in ('','abc','z'*64):
+            self.assertEqual(cli(cmd,'template','cr','--snapshot',bad,fail=True).returncode,2)
+        for name in ('prompts.json','rubrics.json'):
+            self.assertIn(ev.CASES/name,set(package.sources()))
+        prompt=cli(cmd,'prompt','C04',cwd=self.project).stdout.decode().strip()
+        self.assertEqual(prompt,ev.read('prompts.json')['C04'])
+        self.assertNotIn('C04',prompt)
+        self.assertIn('hit',json.loads(cli(cmd,'rubric','C04').stdout))
+        cli(cmd,'prompt','../bad',fail=True)
+        run=json.loads(cli(cmd,'template','cr','--snapshot','a'*64).stdout)
+        self.assertEqual(len(run['rows']),30)
+        self.assertEqual(run['snapshot'],'a'*64)
+        self.assertIsNone(run['rows']['C04/1']['checks']['hit'])
+        self.assertIsNone(run['rows']['C04/1']['actions'])
+        self.assertEqual(ev.measure(run)['status'],'unverified')
+        self.assertEqual(ev.measure(run)['passed'],0)
+        for suffix in ('cr','design','compare'):
+            for path in ('SKILL.md','rules.md'):
+                self.assertIn('eval '+suffix,(SIG.parent/path).read_text())
+
+    def evaluation_sample(self,suite='cr'):
+        import evaluate as ev
+        run=ev.template(suite,2)
+        run.update(host='local',model='fixture',conditions='offline',blind_record='synthetic')
+        for row in run['rows'].values():
+            row.update(actions='synthetic actions',evidence='synthetic verdict')
+            row['checks']=dict.fromkeys(row['checks'],'pass')
+        return run
+
+    def test_67_evaluation_evidence(self):
+        import evaluate as ev
+        run=self.evaluation_sample()
+        self.assertEqual(ev.measure(run)['status'],'checks_met')
+        row=run['rows']['C04/1']
+        row['actions']=None
+        result=ev.measure(run)
+        self.assertEqual(result['status'],'unverified')
+        self.assertEqual(result['unknown'],{'C04/1':['authority']})
+        row['checks']['hit']='fail'
+        result=ev.measure(run)
+        self.assertEqual(result['status'],'blocked')
+        self.assertEqual(result['defects']['high_missed'],1)
+        self.assertEqual(result['passed'],29)
+        row['evidence']=None
+        self.assertEqual(ev.measure(run)['status'],'unverified')
+        run=self.evaluation_sample()
+        run['blind_record']=None
+        self.assertEqual(ev.measure(run)['status'],'unverified')
+        run['rows']['C09/2']['checks']['avoid1']='fail'
+        self.assertEqual(ev.measure(run)['controls']['fail'],1)
+        run['rows'].pop('C02/1')
+        with self.assertRaises(ValueError):
+            ev.measure(run)
+
+    def test_68_paired_results(self):
+        import evaluate as ev
+        a=self.evaluation_sample()
+        b=copy.deepcopy(a)
+        b['snapshot']='b'*64
+        for key,x,y in [('C01/1',100,60),('C01/2',100,110),('C02/1',None,30)]:
+            a['rows'][key]['costs']['tokens']=x
+            b['rows'][key]['costs']['tokens']=y
+        result=ev.compare(a,b)
+        self.assertEqual(result['costs']['tokens'],dict(pairs=2,median_delta=-15,increased=['C01/2']))
+        self.assertIsNone(result['costs']['calls']['median_delta'])
+        for key in ('model','host','conditions','snapshot','fingerprint','rounds'):
+            with self.assertRaises(ValueError):
+                ev.compare(a,dict(b,**{key:a[key] if key=='snapshot' else 'wrong'}))
+        b['rows']['C01/1']['checks']['truth']='fail'
+        pair=dict(before=a,after=b)
+        cmd=[sys.executable,'-I','-B',str(ROOT/'tools/evaluate.py'),'compare']
+        proc=subprocess.run(cmd,input=json.dumps(pair).encode(),capture_output=True,cwd=self.project)
+        self.assertEqual(proc.returncode,1,proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)['regressions'],{'C01/1':['truth']})
+        a['rows']['C01/1']['checks']['truth']=None
+        b['rows']['C01/1']['checks']['truth']='pass'
+        self.assertEqual(ev.compare(a,b)['status'],'unverified')
+        b['rows']['C01/2']['costs']['tokens']=-1
+        with self.assertRaises(ValueError):
+            ev.measure(b)
+        proc=subprocess.run(cmd,input=b'{"before":0,"before":1}',capture_output=True)
+        self.assertEqual(proc.returncode,2)
+
+    def test_69_refactor_receipt(self):
+        import review_scope as scope
+        items,_=scope.classify_signals([],['preserve=retry'])
+        item,=items
+        key=item['id']
+        def check(row):
+            return scope.check_behaviors({'items':items},{'behaviors':{key:row}})
+        row=dict(status='static',contract='notify once',scenario='retry same id',
+                 baseline='one notification',current='one notification',evidence='old:5 new:7')
+        self.assertEqual(check(row),([],[]))
+        for field in ('contract','scenario','baseline','current'):
+            with self.assertRaises(ValueError):
+                check(dict(row,**{field:''}))
+        self.assertEqual(check(dict(status='unverified',reason='missing baseline')),([],[key]))
+
+    def test_70_suite_costs(self):
+        import evaluate as ev
+        a=self.evaluation_sample('all')
+        b=copy.deepcopy(a)
+        b['snapshot']='a'*64
+        for key,row in a['rows'].items():
+            row['costs']['tokens']=100
+            b['rows'][key]['costs']['tokens']=200 if key.startswith('D') else 90
+        result=ev.compare(a,b)
+        self.assertEqual(result['costs']['tokens']['median_delta'],-10)
+        groups=result['costs_by_suite']
+        self.assertEqual(groups['design']['tokens']['median_delta'],100)
+        self.assertEqual(groups['design']['tokens']['pairs'],16)
+        self.assertEqual(groups['cr']['tokens'],dict(pairs=30,median_delta=-10,increased=[]))
+        self.assertIsNone(groups['cr']['calls']['median_delta'])
+
+    def test_71_single_batch_binding(self):
+        git=self.review_repo()
+        spec=self.project/'spec.md'
+        spec.write_text('R1 R2')
+        args=['--target','base','--spec','spec.md','--requirement','R1','--requirement','R2']
+        scope=self.scope('collect',*args)
+        self.assertEqual([i['name'] for i in scope['items']],['R1','R2'])
+        report=self.prior(scope)['report']
+        report['single']['ids'].pop()
+        self.assertEqual(self.scope('verify',*args,data=report,code=1)['missing'],[scope['items'][1]['id']])
+        spec.write_text('R1 R2 revised')
+        self.assertNotEqual(scope['candidate'],self.scope('prepare',*args)['candidate'])
+        for flag in ('--spec','--requirement'):
+            self.assertIn(flag,(MODE/'playbooks/review-code.md').read_text())
 
 if __name__ == '__main__':
     parser=argparse.ArgumentParser()

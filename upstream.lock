@@ -333,6 +333,56 @@
         "end": "4. **Spawn N"
       },
       "sha256": "8f0f3e1543b38ce3682db3f220ee5a715975ad490175afd971f1ca0565e40916"
+    },
+    "ui-verification": {
+      "source": "pstack",
+      "path": "skills/create-verification-skill/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "## 1. Interview the repo",
+        "end": "If the checkout doesn't build"
+      },
+      "sha256": "806a060da10b58beef0952302e2041030454cfe24811680a1c4d53e2af2333c1"
+    },
+    "visual-parity": {
+      "source": "pstack",
+      "path": "skills/poteto-mode/playbooks/visual-parity.md",
+      "selector": {
+        "version": 1,
+        "start": "### Visual parity",
+        "end": "2. Anti-shortcut"
+      },
+      "sha256": "f5cb3d12385ab419483cc5dd8bfd75fc527f9c8223e796a2159cbb79e07611b0"
+    },
+    "visual-companion": {
+      "source": "superpowers",
+      "path": "skills/brainstorming/visual-companion.md",
+      "selector": {
+        "version": 1,
+        "start": "## When to Use",
+        "end": "## How It Works"
+      },
+      "sha256": "ca33ab712ecd26f2805d023d1ea7424fa5a3731f0e12965539fd22df2f631174"
+    },
+    "ui-prototype": {
+      "source": "mattpocock-skills",
+      "path": "skills/engineering/prototype/UI.md",
+      "selector": {
+        "version": 1,
+        "start": "### 2. Generate radically",
+        "end": "### 3. Wire them"
+      },
+      "sha256": "af17b38c5b1c783fe17a5bc52e031472f60bd5fb7e66f44d0ce0d4a709abaac7"
+    },
+    "ui-reproduction": {
+      "source": "mattpocock-skills",
+      "path": "skills/engineering/diagnosing-bugs/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "1. **Failing test**",
+        "end": "5. **Replay a captured trace"
+      },
+      "sha256": "cf65afa1bf33b3872ce5b0c4d4c01e9da80e6b6fd6ecd0a1a8755852fb79f91a"
     }
   },
   "principles": "2bea017e81863fc19a7c9198e73bdaf3da8a60a456d66cc5f3c0d14368a738b3"

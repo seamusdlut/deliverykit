@@ -11,7 +11,7 @@ def sources():
     for folder, pattern in [('tools','*.py'),('adapters','*.md'),('adapters','openai.yaml'),('skills','*.md'),
                             ('skills','*.py'),('skills','openai.yaml'),('docs','*.md')]:
         yield from sorted((ROOT/folder).rglob(pattern))
-    for name in ('check.py','scenarios.md','fixtures/codex/cli.jsonl','fixtures/qoder/stream.jsonl'):
+    for name in ('check.py','scenarios.md','eval/prompts.json','eval/rubrics.json','fixtures/codex/cli.jsonl','fixtures/qoder/stream.jsonl'):
         yield ROOT/'tests'/name
 
 

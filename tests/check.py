@@ -615,6 +615,83 @@ class Checks(unittest.TestCase):
         self.scope('collect','--target','absent',code=1)
         self.scope('collect','--target','base','--source','missing',code=1)
 
+    def test_review_combined_candidate(self):
+        git=self.review_repo()
+        a=self.project/'a'
+        original=a.read_bytes()
+        a.write_bytes(b'committed')
+        git('add','a')
+        git('commit','-m','change')
+        a.write_bytes(b'staged')
+        git('add','a')
+        a.write_bytes(original)
+        (self.project/'transient').write_bytes(b'staged only')
+        git('add','transient')
+        (self.project/'transient').unlink()
+        (self.project/'new').write_bytes(b'new')
+        (self.project/'AGENTS.md').write_text('local rules')
+        opts=['--target','base','--worktree']
+        before=git('status','--porcelain')
+        scope=self.scope('collect',*opts)
+        self.assertEqual({(i['layer'],i['path']) for i in scope['items'] if 'layer' in i},
+                         {('net','new'),('net','AGENTS.md')})
+        self.assertTrue(scope['meta']['rules']['AGENTS.md']['required'])
+        self.assertTrue(self.scope('prepare',*opts)['basis']['worktree'])
+        self.assertEqual(before,git('status','--porcelain'))
+        pr=self.scope()
+        self.assertEqual(pr['items'][0]['path'],'a')
+        git('add','a')
+        self.assertEqual(scope,self.scope('collect',*opts))
+        a.write_bytes(b'final')
+        net=self.scope('collect',*opts)
+        files=[i for i in net['items'] if i.get('path')=='a']
+        self.assertEqual(len(files),1)
+        self.assertEqual(files[0]['before'],pr['items'][0]['before'])
+        self.assertEqual(files[0]['after'][1],git('hash-object','a').decode().strip())
+        a.write_bytes(original)
+        (self.project/'new').write_bytes(b'changed')
+        self.assertTrue(self.scope('delta',*opts,data=scope)['added'])
+        self.assertEqual(pr,self.scope())
+        self.scope('collect',*opts,'--source','NEW',code=1)
+        self.scope('collect','--target','','--worktree',code=1)
+        self.scope('compat',*opts,code=1)
+        git('update-index','--skip-worktree','a')
+        self.scope('collect',*opts,code=1)
+
+    def test_net_nested_repository(self):
+        git=self.review_repo()
+        git('init','-b','main','inner')
+        (self.project/'inner'/'file').write_text('nested')
+        self.scope('collect','--target','base','--worktree',code=1)
+
+    def test_target_impact(self):
+        git=self.review_repo()
+        base=git('rev-parse','base').decode().strip()
+        opts=['--target','base','--worktree']
+        (self.project/'a').write_text('topic')
+        (self.project/'delete').unlink()
+        git('commit','-am','feature')
+        old=self.scope('collect',*opts)
+        req=self.prior(old)
+        self.assertEqual(self.scope('prepare',*opts)['target_impact']['freshness'],'unverified')
+        self.assertFalse(self.scope('reuse','--target','base',data=req)['needs_review'])
+        git('checkout','base')
+        (self.project/'a').write_text('target')
+        (self.project/'consumer').write_text('added')
+        git('add','.')
+        git('commit','-m','target')
+        git('checkout','topic')
+        tip=git('rev-parse','base').decode().strip()
+        impact=self.scope('prepare',*opts,'--remote-tip',tip)['target_impact']
+        self.assertEqual(impact,dict(paths=['a','consumer'],overlap=['a'],freshness='match'))
+        self.assertEqual(self.scope('prepare',*opts,'--remote-tip',base)['target_impact']['freshness'],'mismatch')
+        self.scope('prepare',*opts,'--remote-tip','short',code=1)
+        self.assertEqual(self.scope('delta',*opts,data=old)['target_overlap'],['a'])
+        reuse=self.scope('reuse',*opts,data=req)
+        self.assertEqual(len(reuse['needs_review']),2)
+        self.assertEqual(len(reuse['needs_confirmation']),2)
+        self.assertNotIn('consumer',[i.get('path') for i in self.scope('collect',*opts)['items']])
+
     def test_29_review_workspace(self):
         git=self.review_repo()
         (self.project/'a').write_bytes(b'staged')
@@ -795,7 +872,7 @@ class Checks(unittest.TestCase):
         review=(MODE/'playbooks/review.md').read_text()
         readme=(ROOT/'README.md').read_text()
         shortcuts=(MODE/'playbooks/review-shortcuts.md').read_text()
-        for command in ('cr','cr-fix'):
+        for command in ('cr','cr-fix','re cr','re cr-fix'):
             for text in (entry,gates,review,shortcuts):
                 self.assertIn(f'`{command}`',text)
             for prefix in ('$', '/'):
@@ -807,6 +884,13 @@ class Checks(unittest.TestCase):
             self.assertIn(rule,review)
         for rule in ('复用原证据','不能猜','有剩余复验预算'):
             self.assertIn(rule,shortcuts)
+        for rule in ('--target','--worktree','全新上下文','不重置','不修复','不传上轮'):
+            self.assertIn(rule,shortcuts)
+        for rule in ('不消耗也不重置常规预算','最多两次增量复验','额度不得转给其他委托'):
+            self.assertIn(rule,shortcuts)
+        for rule in ('AI 不得自行触发','跨委托累计同一根因'):
+            self.assertIn(rule,review)
+        self.assertIn('方案检查点',(MODE/'playbooks/implement.md').read_text())
         self.assertIn('核查过的反证',(MODE/'worker.md').read_text())
 
     def test_37_review_verification_policy(self):

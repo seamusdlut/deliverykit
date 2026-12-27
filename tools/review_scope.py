@@ -109,7 +109,7 @@ def ranges(layer, before, after, left, right):
     if not left or not right:
         yield 0, len(left), 0, len(right)
         return
-    if layer != 'worktree':
+    if layer not in ('worktree','net'):
         # Blob IDs avoid path quoting, filters and rename-dependent hunk headers.
         patch = git('diff','--no-ext-diff','--no-textconv','--no-color','--text',
                     '--unified=0','--inter-hunk-context=0',before[1],after[1])
@@ -138,19 +138,36 @@ def changes(layer, *refs):
         yield from describe(layer, status, old, new, [x,a], [y,b], content(x,a), content(y,b))
 
 
-def workspace(head):
+def workspace(head, base=None):
     require(not git('ls-files','-u','-z'), 'unmerged index')
-    yield from changes('index', '--cached', '--ita-visible-in-index', head)
-    # Read actual bytes, including files marked assume-unchanged. Never follow links.
     entries = {}
-    for row in paths(git('ls-files','--stage','-z')):
+    if base:
+        # Compare directly against the common tree. The index determines membership only.
+        for row in paths(git('ls-tree','-rz',base)):
+            prefix, path = row.split('\t',1)
+            mode, _, oid = prefix.split()
+            entries[path] = (mode,oid)
+    else:
+        yield from changes('index', '--cached', '--ita-visible-in-index', head)
+    current = set()
+    for row in paths(git('ls-files','-t','--stage','-z')):
+        tag, row = row.split(' ',1)
         prefix, path = row.split('\t',1)
+        require(tag != 'S', 'skip-worktree entry requires separate review: '+path)
         mode, oid, stage = prefix.split()
         require(stage == '0', 'unmerged index')
-        entries[path] = (mode,oid)
+        require(mode != '160000', 'worktree submodule requires separate review: '+path)
+        current.add(path)
+        entries.setdefault(path, ('000000','') if base else (mode,oid))
     for path in paths(git('ls-files','--others','--exclude-standard','-z')):
-        entries[path] = ('000000','')
+        require(not path.endswith('/'), 'untracked directory requires separate review: '+path)
+        current.add(path)
+        entries.setdefault(path, ('000000',''))
+    algo = 'sha256' if len(head)==64 else 'sha1'
     for path, (mode, oid) in sorted(entries.items()):
+        if path not in current:
+            yield from describe('net','D',path,path,[mode,oid],['000000','0'*len(head)],content(mode,oid),b'')
+            continue
         p = Path(path)
         require(not any(d.is_symlink() for d in p.parents), 'symlink parent: '+path)
         require(mode != '160000', 'worktree submodule requires separate review: '+path)
@@ -160,14 +177,20 @@ def workspace(head):
             new = '100755' if p.stat().st_mode & stat.S_IXUSR else '100644'
             data = p.read_bytes()
         else:
+            if base and mode=='000000' and (not p.exists() or p.is_dir()):
+                continue  # Added to the index, then removed again in the working tree.
             require(mode != '000000' and (not p.exists() or p.is_dir()), 'unsupported entry: '+path)
             new, data = '000000', b''
-        algo = 'sha256' if len(oid)==64 else 'sha1'
         actual = hashlib.new(algo, b'blob %d\0'%len(data)+data).hexdigest()
+        if base:
+            if mode=='000000':
+                oid = '0'*len(head)
+            if new=='000000':
+                actual = '0'*len(head)
         if (mode,oid) == (new,actual):
             continue
         status = 'A' if mode=='000000' else 'D' if new=='000000' else 'M'
-        yield from describe('worktree',status,path,path,[mode,oid],[new,actual],content(mode,oid),data)
+        yield from describe('net' if base else 'worktree',status,path,path,[mode,oid],[new,actual],content(mode,oid),data)
 
 
 def spec_digest(name):
@@ -241,6 +264,8 @@ def identity(args):
         info['acceptance'] = scope
     if args.target:
         require(git('rev-parse','--is-shallow-repository').strip()==b'false','shallow history')
+        if args.worktree:
+            info.update(worktree=True, comparison='net')
         target = commit(args.target)
         bases = git('merge-base','--all',target,head).decode().split()
         require(len(bases)==1,'ambiguous merge base')
@@ -272,7 +297,7 @@ def project_rules(meta, items, extra):
                 (path.parent in dirs and (path.name == 'AGENTS.md' or path.match('AGENTS-*.md'))))
 
     hashes = {}
-    if meta['target_ref']:
+    if meta['target_ref'] and not meta.get('worktree'):
         for row in paths(git('ls-tree','-rz',meta['head'])):
             header, name = row.split('\t',1)
             if wanted(Path(name)):
@@ -317,15 +342,17 @@ def classify_signals(items, requested):
 
 def collect(args):
     meta = identity(args)
-    if args.target:
-        items = list(changes('branch',meta['base'],meta['head']))
+    items = []
+    if args.target and not args.worktree:
+        items.extend(changes('branch',meta['base'],meta['head']))
         if args.source:
             for line in git('rev-list','--parents',meta['source']+'..'+meta['head']).decode().splitlines():
                 entry = dict(kind='history',commit=line.split()[0],parents=line.split()[1:])
                 items.append(dict(entry,id=digest(entry)))
-    else:
-        items = list(workspace(meta['head']))
-        require(items == list(workspace(meta['head'])), 'workspace changed during collection')
+    if args.worktree:
+        local = list(workspace(meta['head'],meta.get('base')))
+        require(local == list(workspace(meta['head'],meta.get('base'))), 'workspace changed during collection')
+        items.extend(local)
     items, hints = classify_signals(items,args.behavior)
     items.extend(requirement_items(meta))
     require(identity(args)==meta, 'candidate changed during collection')
@@ -518,6 +545,28 @@ def verify(scope, report):
     return result
 
 
+def target_paths(start, end):
+    if start == end:
+        return set()
+    return set(paths(git('diff','--name-only','--no-renames','--no-ext-diff','--no-textconv',
+                         '--ignore-submodules=none','-z',start,end,'--')))
+
+
+def overlap(scope, changed):
+    return {i[k] for i in scope['items'] if 'path' in i for k in ('old','path') if i[k] in changed}
+
+
+def target_impact(scope, remote_tip):
+    meta = scope['meta']
+    changed = target_paths(meta['base'],meta['target'])
+    freshness = 'unverified'
+    if remote_tip is not None:
+        require(len(remote_tip)==len(meta['target']) and re.fullmatch('[0-9a-f]+',remote_tip),
+                'expected a full remote target commit ID')
+        freshness = 'match' if remote_tip==meta['target'] else 'mismatch'
+    return dict(paths=sorted(changed),overlap=sorted(overlap(scope,changed)),freshness=freshness)
+
+
 def inventory_delta(scope, previous):
     require(previous['candidate']==digest(dict(meta=previous['meta'],items=previous['items'])), 'invalid prior inventory')
     old, new = previous['meta'],scope['meta']
@@ -533,6 +582,7 @@ def inventory_delta(scope, previous):
     if old.get('target') != new.get('target'):
         require(re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}',old['target']) and commit(old['target'])==old['target'],
                 'expected a full previous target ID')
+        result['target_overlap'] = sorted(overlap(scope,target_paths(old['target'],new['target'])))
     return result
 
 
@@ -570,6 +620,30 @@ def rule_impact(previous, scope, missing):
                        and ('file' not in i or i['file'] in affected)}
 
 
+def committed_matches(previous, scope, available):
+    """Carry a net review to a commit only for byte-identical files and exact block ranges."""
+    if previous['meta'].get('comparison')!='net' or scope['meta'].get('worktree'):
+        return {}
+    files = {}
+    blocks = {}
+    for item in previous['items']:
+        if item.get('layer')=='net':
+            files[item['path']] = item
+        elif item['kind']=='block':
+            blocks[(item['file'],*item['old_range'],*item['new_range'])] = item['id']
+    pairs = {}
+    for item in scope['items']:
+        if item.get('layer')=='branch':
+            old = files.get(item['path'])
+            if old and all(old[k]==item[k] for k in ('old','before','after','kind','status')):
+                pairs[item['id']] = old['id']
+        elif item['kind']=='block' and item['file'] in pairs:
+            key = (pairs[item['file']],*item['old_range'],*item['new_range'])
+            if key in blocks:
+                pairs[item['id']] = blocks[key]
+    return {k:v for k,v in pairs.items() if v in available}
+
+
 def reuse(scope, request):
     """Suggest evidence matches. Never infer unchanged intent or issue approvals."""
     previous = request['previous']
@@ -588,10 +662,17 @@ def reuse(scope, request):
     if 'acceptance' in diff['changed_fields']:
         available -= {i['id'] for i in previous['items'] if i['kind']=='requirement'}
     matches = {k:k for k in diff['unchanged_ids'] if k in available}
+    matches.update(committed_matches(previous,scope,available))
     old = unique_blocks(previous)
     for sig,key in unique_blocks(scope).items():
         if old.get(sig) in available and key not in matches:
             matches[key] = old[sig]
+    # Same-path changes on the target require new integration evidence, even for identical IDs.
+    touched = set(diff.get('target_overlap',[]))
+    affected = {i['id'] for i in scope['items'] if 'path' in i and touched.intersection((i['old'],i['path']))}
+    for item in scope['items']:
+        if item['id'] in affected or item.get('file') in affected:
+            matches.pop(item['id'],None)
     reasons = {}
     for group in request.get('confirm',[]):
         reason = group['reason']
@@ -718,7 +799,7 @@ def prepare(scope):
             index.append([number,'history',item['commit']])
     return dict(candidate=scope['candidate'],index=index,
                 counts=Counter(i['kind'] for i in scope['items']),
-                basis={k:meta[k] for k in ('branch','head','base','target','source','acceptance') if k in meta},
+                basis={k:meta[k] for k in ('branch','head','base','target','source','worktree','acceptance') if k in meta},
                 rules={k:v['required'] for k,v in meta['rules'].items()},
                 hints={i['path']+'@'+i['layer']:dict(file=i['id'],signals=meta['hints'][i['id']])
                        for i in scope['items'] if i['id'] in meta['hints']})
@@ -765,9 +846,9 @@ def main():
     p = argparse.ArgumentParser(allow_abbrev=False)
     p.add_argument('action',choices=['collect','verify','delta','reuse','compat','prepare','draft','summary'])
     p.add_argument('--compat',action='store_true',help='opt in to isolated branch check during prepare')
-    group = p.add_mutually_exclusive_group(required=True)
-    group.add_argument('--target')
-    group.add_argument('--worktree',action='store_true')
+    p.add_argument('--target', help='review changes from merge base to HEAD')
+    p.add_argument('--worktree',action='store_true',help='include local changes, alone or with --target')
+    p.add_argument('--remote-tip',help='observed target commit for prepare, no network access')
     p.add_argument('--source', help='old remote source ref, or NEW for a confirmed new branch')
     p.add_argument('--behavior',action='append',default=[],metavar='SIGNAL=subject')
     p.add_argument('--rule',action='append',default=[],metavar='PATH',
@@ -787,16 +868,21 @@ def main():
     require(args.source is None or args.source.strip(), 'empty source')
     require(all(name.strip() for name in args.requirement), 'empty requirement')
     require(not args.source or args.target, 'source requires target')
-    require(args.worktree or args.target.strip(), 'missing target')
+    require(args.worktree or args.target, 'provide --target or --worktree')
+    require(args.target is None or args.target.strip(), 'missing target')
+    require(not args.worktree or not args.source, 'push history requires a committed candidate')
     require(not args.compat or (args.action=='prepare' and args.target), '--compat requires prepare --target')
+    require(args.remote_tip is None or (args.action=='prepare' and args.target), '--remote-tip requires prepare --target')
     if args.action=='compat':
-        require(args.target,'compat requires a branch target')
+        require(args.target and not args.worktree,'compat checks committed branches only')
         result = checked_compatibility(args,identity(args))
         print(json.dumps(result))
         return COMPAT_EXIT[result['status']]
     scope = collect(args)
     if args.action=='prepare':
         result = prepare(scope)
+        if args.target:
+            result['target_impact'] = target_impact(scope,args.remote_tip)
         if args.compat:
             result['compatibility'] = checked_compatibility(args,scope['meta'])
     elif args.action=='draft':

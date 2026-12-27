@@ -8,16 +8,18 @@
 
 ```bash
 R="$KIT/tools/review_scope.py"
+python3 -I -B "$R" collect --target refs/remotes/origin/main --worktree --spec docs/spec.md --requirement R1 --requirement R2
 python3 -I -B "$R" collect --target refs/remotes/origin/main --spec docs/spec.md --requirement R1 --requirement R2
 python3 -I -B "$R" collect --worktree
 python3 -I -B "$R" collect --target refs/remotes/origin/main --source refs/remotes/origin/topic
 ```
 
-- 第一条按唯一 merge-base 到 HEAD 计算 PR 差异。未提交项另查。目标引用只代表本地已知状态，浅仓库、基线缺失或多个合并基线时停止。
-- 第二条分开核对 HEAD 到索引、索引到实际工作区，含未忽略的未跟踪文件。包含意向添加条目，逐个读取跟踪文件的实际字节，过滤器和换行转换可能产生额外差异。须有相应读取权限，仓库过大或文件超出授权时报告缺口。未合并索引、工作区子模块等不支持的范围须另行核实。
-- 第三条在 PR 清单外列出远端来源旧值至 HEAD 的逐提交历史。来源已确认不存在时改用 `--source NEW`，以目标为起点。逐个检查历史项的实际内容，包括合并相对各父提交的差异以及后来被撤回的变更。工具只列提交和父节点，不扫描秘密或证明远端新鲜度。
+- 第一条是日常分支 CR 默认范围。直接比较共同祖先与工作区实际字节及模式，含未忽略的新文件。meta.comparison 为 net，重命名按删除和新增核对。相同内容和模式不出项，暂存和 HEAD 的中间版本不进入清单。过滤器或换行转换可能造成额外差异。旧分层清单需重新采集。prepare、draft、summary、verify、delta、reuse 沿用这两个范围参数。即便本地没有改动，meta.worktree 仍为 true。
+- 第二条按唯一 merge-base 到 HEAD 计算 PR 差异。未提交项另查。目标引用只代表本地已知状态，浅仓库、基线缺失或多个合并基线时停止。
+- 第三条分开核对 HEAD 到索引、索引到实际工作区，含未忽略的未跟踪文件。包含意向添加条目，逐个读取跟踪文件的实际字节，过滤器和换行转换可能产生额外差异。须有相应读取权限，仓库过大或文件超出授权时报告缺口。两种工作区模式遇到未合并索引、skip-worktree 条目、未跟踪的嵌套仓库、工作区子模块等不支持的范围须另行核实。
+- 第四条仅用于已提交候选，不能与 --worktree 合用。在 PR 清单外列出远端来源旧值至 HEAD 的逐提交历史。来源已确认不存在时改用 `--source NEW`，以目标为起点。逐个检查历史项的实际内容，包括合并相对各父提交的差异以及后来被撤回的变更。工具只列提交和父节点，不扫描秘密或证明远端新鲜度。
 
-`--spec` 只接受项目内获准读取的普通文件，拒绝软链接、父目录链接和含 `..` 的路径。它读取当前实际内容并绑定摘要，确认它适用于候选后再用。用可重复的 `--requirement` 标记每条已确认的验收要求。对话中的决定要把出处和有效版本放进编号。工具不从代码推导需求，不能检测人为遗漏的需求。三个命令均可传入这些参数。
+`--spec` 只接受项目内获准读取的普通文件，拒绝软链接、父目录链接和含 `..` 的路径。它读取当前实际内容并绑定摘要，确认它适用于候选后再用。用可重复的 `--requirement` 标记每条已确认的验收要求。对话中的决定要把出处和有效版本放进编号。工具不从代码推导需求，不能检测人为遗漏的需求。上述命令均可传入这些参数。
 
 `candidate` 绑定本地仓库、引用、提交、树、清单及传入的依据。`items` 每个条目一个 ID。每个文件有独立条目，涵盖路径、模式、类型及整体处置。文本另列变更块，`file` 指向文件 ID。`old_range` 和 `new_range` 是从零开始、右端不含的行区间，空区间表示插入点或删除点。提交和暂存内容使用 Git 的零上下文差异。未暂存内容按实际字节行对齐，块边界可能不同于 Git 的上下文片段。大量重复行会增加对齐成本，资源耗尽时保留未证项。含 NUL 的文件及子模块指针需要专项处置。生成物不能静默忽略。
 
@@ -26,22 +28,26 @@ python3 -I -B "$R" collect --target refs/remotes/origin/main --source refs/remot
 普通单批也要绑定全部适用验收项和可用规格文件。即使只实现了 R1，仍传入已确认的 R2。以下命令沿用同一组范围参数。首审可直接用 prepare 查看候选和编号。需要完整 ID、历史或跨轮复用时保留 collect 结果。
 
 ```bash
-python3 -I -B "$R" prepare --worktree --spec docs/spec.md --requirement R1 --requirement R2
-python3 -I -B "$R" draft --worktree --spec docs/spec.md --requirement R1 --requirement R2
-printf '%s' "$REPORT" | python3 -I -B "$R" summary --worktree --spec docs/spec.md --requirement R1 --requirement R2
+python3 -I -B "$R" prepare --target refs/remotes/origin/main --worktree --spec docs/spec.md --requirement R1 --requirement R2
+python3 -I -B "$R" draft --target refs/remotes/origin/main --worktree --spec docs/spec.md --requirement R1 --requirement R2
+printf '%s' "$REPORT" | python3 -I -B "$R" summary --target refs/remotes/origin/main --worktree --spec docs/spec.md --requirement R1 --requirement R2
 ```
 
-- `prepare` 的 index 按清单从 1 编号。文件行列出层、状态、路径及重命名前路径。block 紧随所属文件，列出旧、新行区间。先核对 basis、rules 和 hints。分支允许临时检查时可用 `prepare --target refs/remotes/origin/main --compat` 一并检查，默认不运行。
+- `prepare` 的 index 按清单从 1 编号。文件行列出层、状态、路径及重命名前路径。block 紧随所属文件，列出旧、新行区间。先核对 basis、rules 和 hints。分支允许临时检查时可用 `prepare --target refs/remotes/origin/main --worktree --compat` 一并检查，默认不运行。
 - `draft` 生成待填的 groups、规约和行为字段。groups 每组用数字 ids，默认按文件分配，可按证据拆分或合并。填写 status、standards、specification、evidence，另行声明 blockers。不要与 single 或 assignments 混用。编号仅对同一 candidate 有效。增补范围后重新生成，不替换摘要套用旧序号。
 - `summary` 从标准输入读已填写的回执并执行 verify 的全部校验，按类型汇总总数、记录数和缺口数。缺字段可能直接报错。记录不全或仍有阻塞时退出非零。要定位缺口 ID 用 verify。两者都不签发审核结论。
 
 ### 分支兼容性
 
+`prepare --target <目标> --worktree` 的 `target_impact.paths` 列出共同祖先至目标提交的净变化路径，`overlap` 是与主清单的交集。它们只用于分析集成影响。交集为空也要检查间接依赖。
+
+获准查询后可给 prepare 加 `--remote-tip <刚核实的目标完整提交号>`。freshness 为 match、mismatch 或 unverified，分别表示与提供的观察值相同、不同或未提供。工具不联网，不能验证观察值的来源和时间。该参数只用于 prepare，不影响审核候选。
+
 按授权表确认允许临时写入后，分支审核单独运行 `python3 -I -B "$R" compat --target refs/remotes/origin/main`，目标沿用 collect 的实际引用。核对输出 head、target、base。祖先关系可直接判断。分叉时在项目外临时裸仓库用本地对象运行 Git merge-tree，结束自动清理。无冲突返回 clean 和退出码 0，冲突返回 conflict、paths 和退出码 1。无法检查返回 unverified 和退出码 2。无有效 JSON 或提交不一致时同样未证。verify 不启动模拟合并，不能替代此检查。结果仅覆盖所列本地提交的默认 Git 合并。分叉时检查基线、来源和目标的各级 .gitattributes。存在 binary 宏、合并或过滤属性等无法还原的配置时保守返回未证，不运行外部驱动。
 
 ### 项目规约
 
-v6 需重新 collect。分支从 meta.head 的 Git 对象取规约，工作区取实际文件。meta.rules 按路径列出 SHA-256 和 required。自动查根目录及变更前后路径各级父目录的 AGENTS.md 和 AGENTS-*.md。前者必读，后者逐份根据项目约定和业务影响判断。无规约时可省略 rules。
+v6 需重新 collect。只审提交时从 meta.head 的 Git 对象取规约。含 --worktree 时取实际文件，另核对提交和暂存中不同的规约。meta.rules 按路径列出 SHA-256 和 required。自动查根目录及变更前后路径各级父目录的 AGENTS.md 和 AGENTS-*.md。前者必读，后者逐份根据项目约定和业务影响判断。无规约时可省略 rules。
 
 自动清单不解析文档引用。递归核对引用、间接调用方及项目约定，其他适用规约用可重复的 `--rule docs/engineering.md` 加入必读范围，所有命令沿用相同参数。只接受项目内普通文件的相对路径。外部规则、已删除的原规则和额外宿主约束单列依据与缺口。
 
@@ -67,7 +73,7 @@ verify 合并空白后跨组比较 evidence。不同目录的文件或块共用�
 
 ### 行为证据和阻塞依据
 
-所有输入 JSON 的同一对象内禁止重复键。回执在顶层声明 `blockers`。无拟阻塞问题写 `[]`，遗漏时 `blocker_count` 为 null，核对不完整。每项引用本次清单的 `item`，分支用 `meta.base`，工作区用 `meta.head`。同一个 `case` 对照两侧可定位证据，再说明影响。归因为新增 `new`、扩大 `expanded` 或存量 `existing`。存量阻塞另填 `requirement` 指向本次生效的 requirement 条目 ID，缺少依据时先用 --requirement 补入有效契约并重新采集。不能比较时保留未证，不能虚填无阻塞。
+所有输入 JSON 的同一对象内禁止重复键。回执在顶层声明 `blockers`。无拟阻塞问题写 `[]`，遗漏时 `blocker_count` 为 null，核对不完整。每项引用本次清单的 `item`，含目标分支时用 `meta.base`，仅审工作区用 `meta.head`。同一个 `case` 对照两侧可定位证据，再说明影响。归因为新增 `new`、扩大 `expanded` 或存量 `existing`。存量阻塞另填 `requirement` 指向本次生效的 requirement 条目 ID，缺少依据时先用 --requirement 补入有效契约并重新采集。不能比较时保留未证，不能虚填无阻塞。
 
 JS/TS 通用文件的弱信号先列入 `meta.hints`。沿真实调用方判断。确认界面影响时用 `--behavior 'refresh=src/cache.ts'` 指定信号和准确路径，重新准备清单。剩余信号按文件 ID 在 `excluded_hints` 写排除理由，如“只刷新服务端缓存，无界面消费方”。无法判断时留空，计入 missing_hints。不得仅凭目录排除。JSX、TSX、Vue、Svelte 和 HTML 的信号直接形成待核实的 `behavior` 项。规则只提供线索，会有误报或遗漏。按真实入口复核，间接影响、其他平台或同文件内独立操作用可重复的 `--behavior 'focus=配置弹窗首次提交'` 等补充，所有命令传相同参数。行为 ID 和其他 ID 一样分配主责并核对两轴，另在顶层 `behaviors` 按 ID 记录每个 checks 字段的可观察结果。
 
@@ -138,7 +144,7 @@ printf '%s' "$PREVIOUS" | python3 -I -B "$R" delta --target refs/remotes/origin/
 
 只使用来自同一交付、来源可信、能定位到实际审核记录的材料。摘要不能证明来源真实。清单版本 2 为文本块增加内容签名。旧版清单不能直接用于 reuse，缺少有效记录时保留缺口，评审预算不重置。
 
-1. 先用 delta 核对变化。目标推进时另看 `target_delta`，即旧目标到新目标的差异。检查目标新增的调用方、配置和集成冲突。不能用分支差异未变证明合并兼容。
+1. 先用 delta 核对变化。目标推进时另看 `target_delta`，即旧目标到新目标的差异。`target_overlap` 列出其中与当前清单重叠的路径，reuse 强制重审对应文件及块。净差异转交已提交候选时，仅路径、类型、模式和内容一致的文件及对应区间完全相同的块可供确认。检查目标新增的调用方、配置和集成冲突。不能用分支差异未变证明合并兼容。
 2. 将旧 collect 对象放入 `previous`，旧 verify 输入放入 `report`，可以只有部分回执。第一次省略 `confirm`。把整个 JSON 对象作为 `REQUEST` 从标准输入传入，命令参数仍按当前候选提供。下面假设沿用 R1 和 R2，进入 G3 时加入已经核实的远端来源。
 3. `needs_review` 是缺少有效匹配的当前项。`needs_confirmation` 从当前 ID 映射到旧 ID。仅匹配有回执的相同 ID，或同一层、路径、模式下变更前后内容均相同且两边唯一的块。块位置变化、上下文变化都可能影响语义。核对 `removed` 中的旧 ID 时区分重新编号与真实删除。
 4. 核实每项原证据、规则、调用关系、风险和失效条件。适用的项才写入 `confirm`，按同一理由分组。每组给出当前 `candidate`、旧摘要 `previous`、原样返回的 `changed_fields` 数组、当前 `ids` 和具体 `reason`。变更了规格或验收时先重核受影响要求。内容相同不能证明本轮测试已经运行。

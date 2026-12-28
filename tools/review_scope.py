@@ -14,7 +14,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import environment as env
-from upstream import unique
+from upstream import snapshot, unique
 
 
 def require(ok, message):
@@ -965,7 +965,10 @@ def main():
                 'unexpected scope flags')
         if args.action=='project':
             return project(args.root_only)
+        version = snapshot()
         result = staged(json.load(sys.stdin,object_pairs_hook=unique))
+        require(version==snapshot(), 'kit changed during staging check')
+        result['kit_snapshot'] = version
         print(json.dumps(result))
         return 0 if result['matches'] else 1
     if args.options is not None:
@@ -1009,6 +1012,7 @@ def main():
         result = checked_compatibility(args,identity(args))
         print(json.dumps(result))
         return COMPAT_EXIT[result['status']]
+    version = snapshot() if args.action in ('collect','prepare','summary','verify') else None
     scope = collect(args)
     if args.action=='prepare':
         result = prepare(scope)
@@ -1023,6 +1027,9 @@ def main():
     else:
         result = {'verify':verify,'delta':delta,'reuse':reuse,'summary':summary}[args.action](
             scope,json.load(sys.stdin,object_pairs_hook=unique))
+    if version:
+        require(version==snapshot(), 'kit changed during review')
+        result.update(kit_snapshot=version,candidate=scope['candidate'])
     print(json.dumps(result,separators=(',',':')) if args.action in ('summary','prepare','draft') else json.dumps(result))
     if args.compat:
         return COMPAT_EXIT[result['compatibility']['status']]

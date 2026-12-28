@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import environment as env
+import workflow
 from adapters import codex, qoder
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,10 +79,19 @@ def session(path, project):
         raise ValueError('unsupported file')
     records, gaps = [], 0
     with path.open('rb') as stream:
-        first = json.loads(stream.readline())
+        header = stream.readline()
+        first = json.loads(header)
         prefix = []
         ide = first['type'] == 'session_meta' and 'sessionId' in first
-        if ide:
+        native = first['type'] == 'workspace-directories'
+        if native:
+            directories = first['directories']
+            if not isinstance(directories,list) or not directories:
+                raise ValueError('missing Qoder workspace')
+            meta = dict(id=first['sessionId'],cwd=directories[0])
+            host = 'qoder'
+            prefix.append(header)  # Validate all roots, including subsequent declarations.
+        elif ide:
             if 'payload' in first or 'session_id' in first or first['data']['meta_type'] != 'session_info':
                 raise ValueError('ambiguous session header')
             # Some IDE headers omit cwd. Require attributed rows, never trust the folder name.
@@ -116,14 +126,24 @@ def session(path, project):
             if not isinstance(body, dict):
                 raise ValueError('invalid payload')
             if (event.get('type') in ('session_meta', 'deliverykit.capture') or
+                    (not native and event.get('type') == 'workspace-directories') or
                     (event.get('type') == 'system' and event.get('subtype')=='init')):
                 raise ValueError('multiple sessions')
-            for item in (event, body, event.get('item', {}), event.get('message') if isinstance(event.get('message'),dict) else {}):
+            nested = codex.completed_item(event) if host=='codex' else {}
+            if (host=='codex' and event.get('type')=='response_item' and
+                    body.get('type') in ('function_call','custom_tool_call') and
+                    body.get('name') in ('exec_command','shell_command','shell')):
+                arguments = workflow.object_value(body.get('arguments',body.get('input')))
+                for field in ('workdir','cwd'):
+                    directory = codex.local_path(arguments.get(field))
+                    if directory is not None and not belongs(project,directory):
+                        raise ValueError('mixed command project')
+            for item in (event, body, nested, event.get('item', {}), event.get('message') if isinstance(event.get('message'),dict) else {}):
                 if host == 'qoder' and 'sessionId' in item and item['sessionId'] != meta['id']:
                     raise ValueError('mixed Qoder sessions')
                 if 'session_id' in item and item['session_id'] != meta['id']:
                     raise ValueError('mixed sessions')
-                if 'cwd' in item and not belongs(project, item['cwd']):
+                if 'cwd' in item and not belongs(project, codex.local_path(item['cwd']) if item is nested else item['cwd']):
                     raise ValueError('mixed project')
             if event.get('type') == 'thread.started' and 'thread_id' not in event:
                 raise ValueError('wrong thread')
@@ -133,13 +153,32 @@ def session(path, project):
                 raise ValueError('unknown turn attribution')
             if not isinstance(event.get('event_id'),(str,int,type(None))):
                 raise ValueError('invalid event id')
+            if host == 'qoder' and 'session_id' not in event and first['type']=='system':
+                raise ValueError('missing session identity')
+            if native:
+                kind = event.get('type')
+                if event.get('sessionId') != meta['id'] or event.get('isSidechain',False) is not False:
+                    raise ValueError('invalid Qoder main session')
+                if kind == 'workspace-directories':
+                    roots = event.get('directories')
+                    if not isinstance(roots,list) or not roots or not all(belongs(project,d) for d in roots):
+                        raise ValueError('mixed Qoder workspace')
+                if kind in qoder.METADATA:
+                    continue
+                if 'cwd' not in event or event.get('entrypoint') != 'cli' or event.get('isSidechain') is not False:
+                    raise ValueError('missing Qoder CLI attribution')
+                if kind == 'attachment':
+                    continue
             if 'type' not in event:
                 gaps += 1
                 continue
-            if host == 'qoder' and 'session_id' not in event and first['type']=='system':
-                raise ValueError('missing session identity')
+            event['_native_cli'] = native
             event['_host'] = host
+            if nested.get('id') and isinstance(nested['id'],str):
+                event['event_id'] = ('codex-item',nested['id'])
             records.append(event)
+    if native and not any(e['type'] in ('user','assistant') for e in records):
+        raise ValueError('missing Qoder messages')
     return (host,meta['id']), records, gaps
 
 
@@ -151,14 +190,15 @@ def normalized(event):
         return [('gap',)]
 
 
-def aggregate(records, gaps=0):
+def aggregate(records, gaps=0, *, indices=None, labels=None):
+    flow = workflow.Workflow(labels)
     counts = Counter()
     pending, completed, seen = {}, set(), set()
     end = 'unknown'
     fingerprints, failed, targets = {}, set(), set()
     activity = Counter()
     first = last = None
-    for event in records:
+    for index,event in (enumerate(records,1) if indices is None else zip(indices,records)):
         identity = event.get('event_id')
         if not identity and event.get('timestamp'):
             identity = hashlib.sha256(json.dumps(event, sort_keys=True).encode()).digest()
@@ -175,6 +215,11 @@ def aggregate(records, gaps=0):
             if kind in ('start','input'):
                 counts['inputs'] += int(kind == 'input')
                 end = 'unknown'
+            elif kind == 'selection':
+                flow.select(index,row[1])
+            elif kind == 'wrapper' and isinstance(row[1],str) and row[1]:
+                # exec is a transport envelope. Its child items carry the actual actions.
+                completed.add(row[1])
             elif kind == 'end':
                 end = 'completed' if row[1] else 'failed'
                 counts['errors'] += int(not row[1])
@@ -187,6 +232,8 @@ def aggregate(records, gaps=0):
                     counts[row[2]] += 1
                     pending[row[1]] = row[2]
                     activity['calls'] += 1
+                    if len(row)==5:
+                        flow.call(index,row[1],row[3],row[4])
                     if len(row) == 5 and row[3] and row[4]:
                         # Equality within this session only. Never export names, arguments or hashes.
                         fingerprint = hashlib.sha256(json.dumps(row[3:],sort_keys=True).encode()).digest()
@@ -201,11 +248,17 @@ def aggregate(records, gaps=0):
                                     activity['repeat_write_targets'] += 1
                                 targets.add(target)
             elif kind == 'result' and isinstance(row[1],(str,int,tuple)) and row[1]:
-                call, success = row[1:]
+                call, success, output = row[1:]
                 if call in completed:
                     continue
                 completed.add(call)
                 key = pending.pop(call,None)
+                if key and event.get('_native_cli'):
+                    success = qoder.native_result(event,key,success)
+                    activity['results'] += 1
+                    if success is None:
+                        activity['unknown_results'] += 1
+                flow.result(index,call,success,output)
                 fingerprint = fingerprints.pop(call,None)
                 if fingerprint and success is False:
                     failed.add(fingerprint)
@@ -220,13 +273,16 @@ def aggregate(records, gaps=0):
     if first is not None and last > first:
         activity['event_span_seconds'] = (last-first).total_seconds()
     return dict(activity=dict(activity), observed={k:v for k,v in counts.items() if v}, gaps=gaps, pending=len(pending),
-                end=end, scope='只计可识别事件，缺项不可判定')
+                end=end, workflow=flow.report(), scope='只计可识别事件，缺项不可判定')
 
 
 def event_time(event):
     try:
-        return timestamp(event['timestamp'])
-    except (AttributeError, KeyError, ValueError, OverflowError, TypeError):
+        value = event['timestamp']
+        if event.get('_native_cli') and type(value) is int and 10**12 <= value < 10**13:
+            return datetime.fromtimestamp(value/1000,TZ)
+        return timestamp(value)
+    except (AttributeError, KeyError, ValueError, OverflowError, TypeError, OSError):
         return None
 
 
@@ -241,7 +297,8 @@ def event_types(event):
     return [row[0] for row in normalized(event)] or ['other']
 
 
-def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24):
+def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24, labels=None):
+    labels = labels or workflow.Labels()
     if not 1 <= limit <= 100 or (focus is not None and (not focus or not semantic)):
         raise ValueError('invalid excerpt settings')
     hits = {key:set() for key in SIGNALS}
@@ -262,7 +319,13 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24)
         accepted.add(sid)
         gaps += lost
         timed = []
+        seen_items = set()
         for index,event in enumerate(records,1):
+            identity = event.get('event_id')
+            if isinstance(identity,tuple):
+                if identity in seen_items:
+                    continue
+                seen_items.add(identity)
             dt = event_time(event)
             if dt is None:
                 untimed += 1
@@ -271,9 +334,10 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24)
         if not timed:
             continue
         ref = f'S{number}'
-        stats = aggregate([event for _,_,event in timed])
+        stats = aggregate((e for _,_,e in timed),indices=(i for i,_,_ in timed),labels=labels)
         summaries.append(dict(ref=ref,host=sid[0],events=len(timed),observed=stats['observed'],
-                              activity=stats['activity'],pending=stats['pending'],gaps=stats['gaps']))
+                              activity=stats['activity'],pending=stats['pending'],gaps=stats['gaps'],
+                              end=stats['end'],workflow=stats['workflow']))
         pool = []
         for pos,(index,dt,event) in enumerate(timed):
             inputs = [r[1] for r in normalized(event) if r[0]=='input']
@@ -317,7 +381,7 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24)
                   eligible=len(messages), rejected=rejected, duplicate=duplicate, gaps=gaps,
                   untimed=untimed, in_window=len(summaries), summaries=summaries,
                   hosts=dict(Counter(sid[0] for sid in accepted)),
-                  signals=result if messages else '不可判定')
+                  workflow=workflow.overview(summaries),signals=result if messages else '不可判定')
     if semantic:
         total = sum(map(len,pools))
         if focus:

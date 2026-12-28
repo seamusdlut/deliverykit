@@ -139,6 +139,10 @@ def guide(name):
     return parts[name].encode()
 
 
+def receipt(initial, commit, path, content_digest):
+    return digest((initial + ':' + commit + ':' + path + ':' + content_digest).encode())
+
+
 def fragment(action, name, data, trees, initial):
     if action == 'guide':
         return digest(f'{initial}:guide:{name}'.encode()), guide(name)
@@ -162,13 +166,13 @@ def fragment(action, name, data, trees, initial):
         require(digest(blob) == item['sha256'], 'method digest mismatch')
     else:
         require(principle_hash(files) == data['principles'], 'principle digest mismatch')
-    token = digest((initial + ':' + commit + ':' + path + ':' + digest(blob)).encode())
+    token = receipt(initial, commit, path, digest(blob))
     return token, blob
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['guide', 'native', 'method', 'principle', 'route', 'verify', 'snapshot'])
+    parser.add_argument('action', choices=['guide', 'native', 'method', 'principle', 'route', 'verify', 'snapshot', 'playbook'])
     parser.add_argument('names', nargs='*')
     parser.add_argument('--signal', action='append', default=[])
     parser.add_argument('--seen', action='append', default=[])
@@ -176,6 +180,17 @@ def main():
     args = parser.parse_args()
     initial = snapshot()
     require(not args.expect or args.expect == initial, 'task snapshot changed')
+    if args.action == 'playbook':
+        require(args.expect == initial and len(args.names) == 1, 'provide one playbook and --expect')
+        name = args.names[0]
+        require(re.fullmatch('[a-z-]+',name), 'invalid playbook name')
+        path = ROOT/'skills/delivery-mode/playbooks'/(name+'.md')
+        require(path.resolve()==path and path.is_file(), 'invalid playbook path')
+        text = path.read_bytes()
+        require(snapshot()==initial, 'task snapshot changed during read')
+        header = json.dumps(dict(playbook=name,kit_snapshot=initial)).encode()
+        sys.stdout.buffer.write(header+b'\n'+text)
+        return
     reading = args.action in ('guide', 'method', 'principle', 'native')
     require(bool(args.names) == reading, 'provide names only for reading commands')
     data = None if args.action == 'guide' else load()

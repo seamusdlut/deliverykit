@@ -25,6 +25,8 @@ python3 -I -B "$R" collect --target refs/remotes/origin/main --source refs/remot
 
 `candidate` 绑定本地仓库、引用、提交、树、清单及传入的依据。`items` 每个条目一个 ID。每个文件有独立条目，涵盖路径、模式、类型及整体处置。文本另列变更块，`file` 指向文件 ID。`old_range` 和 `new_range` 是从零开始、右端不含的行区间，空区间表示插入点或删除点。提交和暂存内容使用 Git 的零上下文差异。未暂存内容按实际字节行对齐，块边界可能不同于 Git 的上下文片段。大量重复行会增加对齐成本，资源耗尽时保留未证项。含 NUL 的文件及子模块指针需要专项处置。生成物不能静默忽略。
 
+collect、prepare、verify、summary、staged 的 JSON 顶层同时返回 kit_snapshot 和 candidate，供[流程观测](host-compatibility.md#流程观测)核对。kit_snapshot 标识本次工具版本，工具运行中快照变化时停止。candidate 仍只对 meta 和 items 计算，审核回执与授权边界不变。
+
 ### 复用范围参数与核对暂存区
 
 同一 Shell 中用 options 生成一次参数清单，供 collect、prepare、draft、verify、summary、delta、reuse 和 compat 复用。标准输入仍传各命令要求的原清单或回执。

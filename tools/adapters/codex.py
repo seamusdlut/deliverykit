@@ -1,8 +1,89 @@
 """Normalize recognized Codex events. Never infer shell side effects."""
+import re
+from urllib.parse import unquote, urlsplit
+
+
+def completed_item(event):
+    body = event.get('payload',{})
+    if event.get('type')=='event_msg' and body.get('type')=='item_completed':
+        return body['item']
+    return {}
+
+
+def local_path(value):
+    if not isinstance(value,str) or not value.startswith('file:'):
+        return value
+    uri = urlsplit(value)
+    if uri.netloc not in ('','localhost') or uri.query or uri.fragment:
+        raise ValueError('invalid local workspace')
+    return unquote(uri.path,errors='strict')
+
+
+def user_rows(content):
+    # Never use model-facing response_item messages as a source of user text.
+    texts, skills = [], []
+    for part in content:
+        if part.get('type')=='text' and isinstance(part.get('text'),str):
+            texts.append(part['text'])
+        elif part.get('type')=='skill' and isinstance(part.get('name'),str):
+            skills.append(('selection',part['name']))
+    return ([('input','\n'.join(texts))] if texts or skills else [('gap',)]) + skills
+
+
+def output(event):
+    value = event.get('payload',{}).get('output')
+    if isinstance(value,dict):
+        code = value.get('exit_code')
+        success = value.get('success') if isinstance(value.get('success'),bool) else None
+        if type(code) is int:
+            success = code==0 and success is not False
+        return success, value.get('stdout',value.get('output',value))
+    if isinstance(value,str):
+        match = re.match(r'(?:Chunk ID: [^\n]*\n)?Wall time: [^\n]*\nProcess exited with code (\d+)\n'
+                         r'(?:Original token count: \d+\n)?Output:\n',value)
+        if match:
+            return match[1]=='0', value[match.end():]
+    return None, value
+
+
+def item_rows(item, finished):
+    if not isinstance(item.get('id'),str) or not item['id']:
+        return [('other',)]
+    ident = ('item',item['id'])
+    status = item.get('status')
+    if item.get('type') in ('CommandExecution','command_execution'):
+        rows = [('call',ident,'shell_calls','shell',dict(command=item.get('command')))]
+        if finished:
+            code = item.get('exit_code')
+            success = code==0 if type(code) is int else None
+            rows.append(('result',ident,False if status=='failed' else success,item.get('aggregated_output')))
+        return rows
+    if item.get('type') in ('FileChange','file_change'):
+        rows = [('call',ident,'write_attempts')]
+        if finished:
+            rows.append(('result',ident,{'completed':True,'failed':False}.get(status),None))
+        return rows
+    return [('other',)]
+
+
 def normalize(event):
     kind = event.get('type')
     body = event.get('payload', {})
     typ = body.get('type')
+    if kind=='event_msg' and typ=='item_completed':
+        item = completed_item(event)
+        category = item.get('type')
+        if category=='UserMessage':
+            return user_rows(item['content'])
+        if category in ('Reasoning','AgentMessage','ContextCompaction'):
+            return []
+        if category in ('CommandExecution','FileChange'):
+            return item_rows(item,True)
+        return [('gap',)]
+    if (kind in ('token_usage_record','world_state','compacted') or
+            (kind=='event_msg' and typ in ('token_count','thread_settings_applied','raw_response_completed')) or
+            (kind=='response_item' and typ in ('reasoning','message','additional_tools'))):
+        return []
     if kind == 'event_msg' and typ == 'user_message':
         return [('input', body.get('message'))]
     if kind in ('turn.completed','turn.failed') or (kind=='event_msg' and typ in ('task_complete','turn_aborted')):
@@ -10,22 +91,17 @@ def normalize(event):
     if kind == 'error' or typ == 'error':
         return [('error',)]
     if kind == 'response_item' and typ in ('function_call','custom_tool_call'):
+        if typ=='custom_tool_call' and body.get('name')=='exec':
+            return [('wrapper',body.get('call_id'))]
         key = {'apply_patch':'write_attempts','spawn_agent':'subtasks',
-               'request_user_input':'questions','request_user_input_async':'questions'}
+               'request_user_input':'questions','request_user_input_async':'questions',
+               'exec_command':'shell_calls','shell':'shell_calls','shell_command':'shell_calls'}
         return [('call',body.get('call_id'),key.get(body.get('name'),'unclassified_calls'),
                  body.get('name'), body.get('arguments',body.get('input')))]
     if kind == 'response_item' and typ in ('function_call_output','custom_tool_call_output'):
-        output = body.get('output')
-        return [('result',body.get('call_id'),output.get('success') if isinstance(output,dict) else None)]
+        return [('result',body.get('call_id'),*output(event))]
     if kind in ('item.started','item.completed'):
-        item = event['item']
-        if item.get('type') != 'file_change' or not isinstance(item.get('id'),str) or not item['id']:
-            return [('other',)]
-        ident = ('item',item['id'])
-        rows = [('call',ident,'write_attempts')]
-        if kind == 'item.completed':
-            rows.append(('result',ident,{'completed':True,'failed':False}.get(item.get('status'))))
-        return rows
+        return item_rows(event['item'],kind=='item.completed')
     if kind == 'turn.started' or typ == 'task_started':
         return [('start',)]
     return [] if kind in ('thread.started','turn_context') else [('gap',)]

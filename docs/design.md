@@ -95,6 +95,8 @@ deliverykit/
   tools/install.py                  安装和移除自有链接
   tools/update_upstream.py          显式更新、预览差异与切换版本
   tools/observe.py                  单任务统计
+  tools/skill_events.py             核对上游读取回执，按会话汇总技能使用方式和结果
+  tools/workflow.py                 按调用和回执关联版本、剧本、候选及验证结果
   tools/session_events.py           两种统计共享的归属、事件解析和脱敏
   tests/check.py
   tests/fixtures/                    合成数据
@@ -434,11 +436,11 @@ python3 -I -B tools/update_upstream.py activate --lock upstream.candidate.lock -
 
 ### 数据口径
 
-- `sessions` 按宿主与会话身份去重，重复文件只用首份。统计分母用 `in_window` 和其中口径可比的会话，按宿主分组。窗口外事件不进入样本。无可靠时间的事件计入 untimed，不强行归属窗口。rejected 表示整份排除。缺项不能推断零次。
+- `sessions` 按宿主与会话身份去重，重复文件只用首份。`in_window` 只说明窗口内有记录的会话数量。流程证据按[宿主适配](host-compatibility.md#流程观测)解释，不能用全部会话作流程缺失率分母。窗口外事件不进入样本。无可靠时间的事件计入 untimed，不强行归属窗口。rejected 表示整份排除。缺项不能推断零次。
 - activity 中 calls 为可识别调用次数。retries_after_failure 只计同会话、窗口内可配对且明确失败后同名同参数的再次调用。repeat_write_targets 只计带明确 file_path 的重复写入尝试。event_span_seconds 是可见首尾事件间隔。上述数据不证明浪费、实际写入、测试通过或人工投入。
 - --semantic 在基础过滤后跳过疑似凭据、路径、邮箱和长标识。仅选用户输入，按会话轮换、首尾和中间分散取样。有白名单外合格输入时至少保留一条。默认 24 条，每条最多 160 字符，不能保证匿名或统计代表性。available 为合格短句数，filtered 为基础统计合格但被语义过滤的数量，omitted 为未展示的合格短句数量。工具输出和助手正文不进样本。
 - --focus 仅显示选中的用户短句和窗口内前后三条事件的类别。S 为传入文件序号，E 为归属校验后的事件序号，均从 1 开始。编号只在同一文件快照及顺序内有效。未选中的短句不展示。未经额外授权不追读原文。
-- --compare-at 以带时区时间为界，前段含分界点，后段不含。对照项目验收和相近复杂度任务，检查跨界会话与缺失率。没有对照证据时不声称规则导致变化。真实效果判定见[评估方法](evaluation.md)。
+- --compare-at 以带时区时间为界，前段含分界点，后段不含。按实际版本和可比任务或阶段核实收益与质量底线。多技能协作不重复计数，归属不明不推断。见[改进效果核对](evaluation.md#改进效果核对)。
 
 ## 9. 落地顺序、安装和回滚
 

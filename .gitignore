@@ -7,3 +7,6 @@ upstream.candidate.lock
 .deliverykit/
 .upstreams/
 dist/
+.qoder
+.codex
+.claude

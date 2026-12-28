@@ -7,17 +7,17 @@
 | premise | 质疑前提 | repeated-failure | 同一前提下两种修复实败 | skills/principle-attack-the-premise/SKILL.md |
 | boundary | 边界纪律 | validation,adapter | 校验或错误处理侵入业务 | skills/principle-boundary-discipline/SKILL.md |
 | lever | 构建工具 | repeated-work | 可重复的批处理或证明过程 | skills/principle-build-the-lever/SKILL.md |
-| structure | 结构化经验 | correction | 反复提醒同一规则 | skills/principle-encode-lessons-in-structure/SKILL.md |
+| structure | 结构化经验 | correction,call-order | 反复提醒同一规则，或调用顺序仅靠注释约定 | skills/principle-encode-lessons-in-structure/SKILL.md |
 | alternatives | 穷尽设计空间 | novel,prototype | 缺乏先例且可以廉价比较 | skills/principle-exhaust-the-design-space/SKILL.md |
 | experience | 体验优先 | ux,tradeoff | 用户结果与实现方便冲突 | skills/principle-experience-first/SKILL.md |
 | number | 解释数字 | measurement | 测量、解释或采用指标 | skills/principle-explain-the-number/SKILL.md |
-| causes | 根因分析 | bug,failure | 追踪首次偏差 | skills/principle-fix-root-causes/SKILL.md |
+| causes | 根因分析 | bug,failure,workaround | 追踪首次偏差，或注释指出仍在生效的临时绕过措施 | skills/principle-fix-root-causes/SKILL.md |
 | foundations | 基础优先 | architecture,concurrency | 写逻辑前厘清数据与共享边界 | skills/principle-foundational-thinking/SKILL.md |
 | context | 保护上下文 | large-context | 大量输出或重复阅读 | skills/principle-guard-the-context-window/SKILL.md |
 | lazy | 最小改动 | refactor,abstraction | 新抽象或变更范围过大 | skills/principle-laziness-protocol/SKILL.md |
 | idempotent | 幂等 | retry | 重试或崩溃后恢复 | skills/principle-make-operations-idempotent/SKILL.md |
 | migrate | 迁移调用方 | api-migration | 新旧内部接口共存 | skills/principle-migrate-callers-then-delete-legacy-apis/SKILL.md |
-| reader | 降低阅读负担 | complexity | 层次或隐藏状态过多 | skills/principle-minimize-reader-load/SKILL.md |
+| reader | 降低阅读负担 | complexity,narration | 层次或隐藏状态过多，或需逐步注释才能看懂内部流程 | skills/principle-minimize-reader-load/SKILL.md |
 | domain | 领域建模 | state,branching | 状态逻辑或判断分散 | skills/principle-model-the-domain/SKILL.md |
 | autonomy | 自主推进 | reversible | 已获授权的可逆步骤 | skills/principle-never-block-on-the-human/SKILL.md |
 | outcome | 结果导向 | migration | 多阶段迁移保留临时状态 | skills/principle-outcome-oriented-execution/SKILL.md |
@@ -27,4 +27,4 @@
 | sequence | 分步验证 | multi-step | 多步骤变更或批量操作 | skills/principle-sequence-verifiable-units/SKILL.md |
 | subtract | 做减法 | addition,refactor | 增加逻辑前检查冗余 | skills/principle-subtract-before-you-add/SKILL.md |
 | behavior | 验证行为 | test | 测试耦合实现细节 | skills/principle-test-behavior-not-implementation/SKILL.md |
-| types | 类型纪律 | type | 设计类型或签名 | skills/principle-type-system-discipline/SKILL.md |
+| types | 类型纪律 | type,implicit-constraint | 设计类型或签名，或非空、取值范围等约束仅靠注释提醒 | skills/principle-type-system-discipline/SKILL.md |

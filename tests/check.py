@@ -140,6 +140,15 @@ class Checks(unittest.TestCase):
         with self.assertRaises(ValueError):
             u.principle_hash(files)
 
+    def test_comment_routing(self):
+        cases = {'narration': ['reader'], 'call-order': ['structure'],
+                 'implicit-constraint': ['types'], 'workaround': ['causes'],
+                 'comment': []}
+        for signal, expected in cases.items():
+            with self.subTest(signal=signal):
+                lines = cli(UP, 'route', '--signal', signal).stdout.decode().splitlines()
+                self.assertEqual([line.split()[0] for line in lines], expected)
+
     def test_07_routing(self):
         self.assertFalse(cli(UP,'route','--signal','none').stdout)
         self.assertEqual(len(cli(UP,'route','--signal','retry','--signal','retry').stdout.splitlines()),1)

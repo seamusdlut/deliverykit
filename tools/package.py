@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def sources():
     for name in ('.gitignore','README.md','deliverykit.example.json','upstream.lock','Install-DeliveryKit.command','Install-Pstack-Entries.command'):
         yield ROOT/name
-    for folder, pattern in [('tools','*.py'),('adapters','*.md'),('adapters','openai.yaml'),('skills','*.md'),
+    for folder, pattern in [('tools','*.py'),('adapters','*.md'),('adapters','*.py'),('adapters','openai.yaml'),('skills','*.md'),
                             ('skills','*.py'),('skills','openai.yaml'),('docs','*.md')]:
         yield from sorted((ROOT/folder).rglob(pattern))
     for name in ('check.py','scenarios.md','eval/prompts.json','eval/rubrics.json','fixtures/codex/cli.jsonl','fixtures/qoder/stream.jsonl'):

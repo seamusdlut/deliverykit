@@ -139,29 +139,46 @@ def guide(name):
     return parts[name].encode()
 
 
-def emit(initial, token, blob, seen):
-    require(initial == snapshot(), 'task snapshot changed during read')
-    if token not in seen:
-        sys.stdout.buffer.write(blob)
-        sys.stdout.buffer.flush()
-        print(token, file=sys.stderr)
+def fragment(action, name, data, trees, initial):
+    if action == 'guide':
+        return digest(f'{initial}:guide:{name}'.encode()), guide(name)
+    if action == 'method':
+        item = data['methods'][name]
+        repo, path = item['source'], item['path']
+    elif action == 'native':
+        repo, path = 'pstack', NATIVE[name]
+    else:
+        repo = 'pstack'
+        matches = [p for p, row in principles().items() if name in row[:2]]
+        require(len(matches) == 1, 'unknown principle')
+        path = matches[0]
+    commit = data['sources'][repo]['commit']
+    if repo not in trees:
+        trees[repo] = tree(repo, commit)
+    files = trees[repo]
+    blob = read(repo, files, path)
+    if action == 'method':
+        blob = select(blob, item['selector'])
+        require(digest(blob) == item['sha256'], 'method digest mismatch')
+    else:
+        require(principle_hash(files) == data['principles'], 'principle digest mismatch')
+    token = digest((initial + ':' + commit + ':' + path + ':' + digest(blob)).encode())
+    return token, blob
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['guide', 'native', 'method', 'principle', 'route', 'verify', 'snapshot'])
-    parser.add_argument('name', nargs='?')
+    parser.add_argument('names', nargs='*')
     parser.add_argument('--signal', action='append', default=[])
     parser.add_argument('--seen', action='append', default=[])
     parser.add_argument('--expect')
     args = parser.parse_args()
     initial = snapshot()
     require(not args.expect or args.expect == initial, 'task snapshot changed')
-    if args.action == 'guide':
-        blob = guide(args.name)
-        emit(initial, digest(f'{initial}:guide:{args.name}'.encode()), blob, args.seen)
-        return
-    data = load()
+    reading = args.action in ('guide', 'method', 'principle', 'native')
+    require(bool(args.names) == reading, 'provide names only for reading commands')
+    data = None if args.action == 'guide' else load()
     if args.action == 'snapshot':
         print(initial)
         return
@@ -174,26 +191,20 @@ def main():
             if set(signals).intersection(args.signal):
                 print(alias, zh, condition)
         return
-    if args.action == 'method':
-        item = data['methods'][args.name]
-        repo, path = item['source'], item['path']
-    elif args.action == 'native':
-        repo, path = 'pstack', NATIVE[args.name]
-    else:
-        repo = 'pstack'
-        matches = [p for p, row in principles().items() if args.name in row[:2]]
-        require(len(matches) == 1, 'unknown principle')
-        path = matches[0]
-    commit = data['sources'][repo]['commit']
-    files = tree(repo, commit)
-    blob = read(repo, files, path)
-    if args.action == 'method':
-        blob = select(blob, item['selector'])
-        require(digest(blob) == item['sha256'], 'method digest mismatch')
-    else:
-        require(principle_hash(files) == data['principles'], 'principle digest mismatch')
-    token = digest((initial + ':' + commit + ':' + path + ':' + digest(blob)).encode())
-    emit(initial, token, blob, args.seen)
+    # Validate every selection before emitting any text or read receipts.
+    trees, pending, seen = {}, [], set(args.seen)
+    for name in dict.fromkeys(args.names):
+        token, blob = fragment(args.action, name, data, trees, initial)
+        if token not in seen:
+            pending.append((name, token, blob))
+            seen.add(token)
+    require(initial == snapshot(), 'task snapshot changed during read')
+    for name, token, blob in pending:
+        if len(args.names) > 1:
+            sys.stdout.buffer.write(f'\n--- {args.action} {name} ---\n'.encode())
+        sys.stdout.buffer.write(blob)
+        sys.stdout.buffer.flush()
+        print(token, file=sys.stderr)
 
 
 if __name__ == '__main__':

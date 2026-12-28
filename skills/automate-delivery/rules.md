@@ -2,7 +2,7 @@
 
 仅处理明确的 audit 或 eval 委托。两者不读取日志、不运行被审项目的脚本，不自动派工、安装、联网、建工作树或改规则。上游只提供方法，不授予权限。沿用[授权表](../delivery-mode/gates.md)，不放宽授权、风险边界、隐私或审核要求。
 
-用 `python3 -I -B "$KIT/tools/upstream.py" snapshot` 取 S。下文的方法用 `python3 -I -B "$KIT/tools/upstream.py" method 名称 --expect "$S"` 读取。缺失标未证，快照变化停止混读，报告前复核 snapshot --expect "$S"。
+用 `python3 -I -B "$KIT/tools/upstream.py" snapshot` 取 S。下文的方法用 `python3 -I -B "$KIT/tools/upstream.py" method 名称 --expect "$S"` 读取。已确定同类多项时连续传入多个名称，按输出顺序逐项核对回执。缺失标未证，快照变化停止混读，报告前复核 snapshot --expect "$S"。
 
 ## audit
 

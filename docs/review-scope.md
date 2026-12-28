@@ -1,6 +1,8 @@
 # 核对 CR 范围
 
-在被审 Git 仓库根目录运行。把 `KIT` 设为 DeliveryKit 的绝对路径。所有子命令只读本地数据，输出 JSON，不申请权限、不访问远端、不写审核文件。先确认目标引用和项目规则，按实际情况替换示例中的引用、规格文件和需求编号。
+从业务子目录运行 `python3 -I -B "$KIT/tools/review_scope.py" project --root-only` 获取 Git 根目录。省略 --root-only 时输出 JSON，包含仓库与 KIT 路径、分支、HEAD、暂存、未暂存及未跟踪路径。按原始字节比较已跟踪文件，可能与 Git 过滤后的状态不同。嵌套仓库取最近一层，需核对委托对象。其余命令在被审 Git 仓库根目录运行。沿用技能入口 kit.py 输出的 `KIT` 绝对路径。所有子命令只读本地数据，除 --root-only 外输出 JSON，不申请权限、不访问远端、不写审核文件。先确认目标引用和项目规则，按实际情况替换示例中的引用、规格文件和需求编号。
+
+工具只核对工作目录对应的仓库及默认索引。设置了 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR` 或 `GIT_INDEX_FILE` 时会停止，避免误用另一份仓库或暂存区的结果。使用自定义索引时需另行核实实际提交内容。
 
 首次审核先生成清单，按[核对回执](#核对回执)验证覆盖范围。低风险改动共用一份证据时看[轻量审核](#轻量审核)，其他情况看[分组与核对](#分组与核对)。复验时再看[旧证据复用](#有条件地复用旧证据)。分批或整审先看[批次清单](#批次清单)。
 
@@ -22,6 +24,21 @@ python3 -I -B "$R" collect --target refs/remotes/origin/main --source refs/remot
 `--spec` 只接受项目内获准读取的普通文件，拒绝软链接、父目录链接和含 `..` 的路径。它读取当前实际内容并绑定摘要，确认它适用于候选后再用。用可重复的 `--requirement` 标记每条已确认的验收要求。对话中的决定要把出处和有效版本放进编号。工具不从代码推导需求，不能检测人为遗漏的需求。上述命令均可传入这些参数。
 
 `candidate` 绑定本地仓库、引用、提交、树、清单及传入的依据。`items` 每个条目一个 ID。每个文件有独立条目，涵盖路径、模式、类型及整体处置。文本另列变更块，`file` 指向文件 ID。`old_range` 和 `new_range` 是从零开始、右端不含的行区间，空区间表示插入点或删除点。提交和暂存内容使用 Git 的零上下文差异。未暂存内容按实际字节行对齐，块边界可能不同于 Git 的上下文片段。大量重复行会增加对齐成本，资源耗尽时保留未证项。含 NUL 的文件及子模块指针需要专项处置。生成物不能静默忽略。
+
+### 复用范围参数与核对暂存区
+
+同一 Shell 中用 options 生成一次参数清单，供 collect、prepare、draft、verify、summary、delta、reuse 和 compat 复用。标准输入仍传各命令要求的原清单或回执。
+
+```bash
+OPTS=$(python3 -I -B "$R" options --target refs/remotes/origin/main --worktree --spec docs/spec.md --requirement R1) || exit 1
+REVIEW=$(python3 -I -B "$R" collect --options "$OPTS") || exit 1
+python3 -I -B "$R" prepare --options "$OPTS"
+printf '%s' "$REVIEW" | python3 -I -B "$R" staged
+```
+
+只复用本次已确认的参数。清单绑定仓库、分支、目标、合并基线、来源、规格摘要、批次和验收参数，校验和用于发现误改。不要混用单独范围参数。HEAD 推进后重新核对候选。范围或绑定变化时重新生成参数，保留旧清单用于 delta。兼容性和远端新鲜度仍按次显式传入。
+
+staged 在普通暂存提交前使用，输入必须为实际已审的 `collect --target 引用 --worktree` 完整 JSON。以上示例仅演示传参。核实 candidate 对应已完成的审核。按同一合并基线对比暂存树与已审净差异，逐路径核对文件模式和内容对象。extra 为额外变更，missing 为缺失变更，changed 为同路径结果不同。差异或无法核实均非零退出。matches 只说明该时点暂存结果一致，不覆盖工作区后续修改、提交钩子、指定路径提交或 `commit -a`。提交后仍须核对实际 HEAD。
 
 ### 用短编号准备审核
 

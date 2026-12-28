@@ -8,6 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'tools'))
 import upstream as u
+from paths import local_links, resolve_link
 
 
 def files(scope):
@@ -29,12 +30,10 @@ def inventory(paths):
         sizes[key] = len(raw)
         body = raw.decode('utf-8')
         # Only inspect literal relative links. Never follow them to load more text.
-        for link in re.findall(r'\]\(([^)]+)\)', body):
-            target = link.partition('#')[0]
-            if not target or '://' in target:
-                continue
-            absolute = (path.parent/target).resolve()
-            if not absolute.is_relative_to(ROOT) or not absolute.is_file():
+        for _, link in local_links(body):
+            try:
+                resolve_link(path, link, ROOT)
+            except (OSError, RuntimeError, ValueError):
                 broken.append([key,link])
         for n,line in enumerate(body.splitlines(),1):
             if line.startswith(('#','|','---')):

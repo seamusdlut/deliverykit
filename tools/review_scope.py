@@ -138,7 +138,7 @@ def changes(layer, *refs):
         yield from describe(layer, status, old, new, [x,a], [y,b], content(x,a), content(y,b))
 
 
-def workspace(head, base=None):
+def workspace(head, base=None, *, status_only=False):
     require(not git('ls-files','-u','-z'), 'unmerged index')
     entries = {}
     if base:
@@ -147,7 +147,7 @@ def workspace(head, base=None):
             prefix, path = row.split('\t',1)
             mode, _, oid = prefix.split()
             entries[path] = (mode,oid)
-    else:
+    elif not status_only:
         yield from changes('index', '--cached', '--ita-visible-in-index', head)
     current = set()
     for row in paths(git('ls-files','-t','--stage','-z')):
@@ -159,11 +159,13 @@ def workspace(head, base=None):
         require(mode != '160000', 'worktree submodule requires separate review: '+path)
         current.add(path)
         entries.setdefault(path, ('000000','') if base else (mode,oid))
-    for path in paths(git('ls-files','--others','--exclude-standard','-z')):
-        require(not path.endswith('/'), 'untracked directory requires separate review: '+path)
-        current.add(path)
-        entries.setdefault(path, ('000000',''))
-    algo = 'sha256' if len(head)==64 else 'sha1'
+    if not status_only:
+        for path in paths(git('ls-files','--others','--exclude-standard','-z')):
+            require(not path.endswith('/'), 'untracked directory requires separate review: '+path)
+            current.add(path)
+            entries.setdefault(path, ('000000',''))
+    algo = git('rev-parse','--show-object-format').decode().strip() if head is None else (
+        'sha256' if len(head)==64 else 'sha1')
     for path, (mode, oid) in sorted(entries.items()):
         if path not in current:
             yield from describe('net','D',path,path,[mode,oid],['000000','0'*len(head)],content(mode,oid),b'')
@@ -188,6 +190,9 @@ def workspace(head, base=None):
             if new=='000000':
                 actual = '0'*len(head)
         if (mode,oid) == (new,actual):
+            continue
+        if status_only:
+            yield path
             continue
         status = 'A' if mode=='000000' else 'D' if new=='000000' else 'M'
         yield from describe('net' if base else 'worktree',status,path,path,[mode,oid],[new,actual],content(mode,oid),data)
@@ -275,6 +280,8 @@ def identity(args):
             if args.source!='NEW':
                 git('merge-base','--is-ancestor',source,head)
             info['source'] = source
+    if getattr(args, 'bound', None) is not None:
+        require(binding(info)==args.bound, 'scope changed, regenerate options')
     return info
 
 
@@ -842,13 +849,80 @@ def summary(scope, report):
     return result
 
 
-def main():
-    p = argparse.ArgumentParser(allow_abbrev=False)
-    p.add_argument('action',choices=['collect','verify','delta','reuse','compat','prepare','draft','summary'])
-    p.add_argument('--compat',action='store_true',help='opt in to isolated branch check during prepare')
+def project(root_only):
+    root = os.fsdecode(git('rev-parse', '--show-toplevel').removesuffix(b'\n'))
+    if root_only:
+        print(root)
+        return
+    os.chdir(root)  # Only this child process changes directories.
+    try:
+        head = git('rev-parse', '--verify', '--quiet', 'HEAD^{commit}').decode().strip()
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        head = None  # A newly initialized branch has no commit yet.
+    try:
+        branch = os.fsdecode(git('symbolic-ref', '-q', '--short', 'HEAD').removesuffix(b'\n'))
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1 or not head:
+            raise
+        branch = None
+
+    def cached(flag):
+        return set(paths(git('diff', '--cached', '--no-renames', '--no-ext-diff', '--no-textconv',
+                             flag, '--name-only', '-z', '--')))
+
+    staged = cached('--ita-invisible-in-index')
+    # An empty intent-to-add file has the same blob as its index placeholder.
+    intent = cached('--ita-visible-in-index') - staged
+    untracked = paths(git('ls-files', '--others', '--exclude-standard', '-z'))
+    modified = intent.union(workspace(head, status_only=True))
+    print(json.dumps(dict(root=root, kit=str(env.ROOT), branch=branch, head=head,
+                          staged=sorted(staged), unstaged=sorted(modified), untracked=sorted(untracked))))
+
+
+def index_delta(base):
+    require(not git('ls-files', '-u', '-z'), 'unmerged index')
+    raw = iter(paths(git('diff', '--cached', '--raw', '--no-abbrev', '--no-renames',
+                         '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
+                         '--ita-invisible-in-index', '-z', base, '--')))
+    result = {}
+    for header in raw:
+        _, mode, _, oid, status = header[1:].split()
+        require(status in 'ADMT', 'unsupported index entry')
+        result[next(raw)] = [mode, oid]
+    return result
+
+
+def staged(previous):
+    """Compare the proposed tree to a frozen net review, never to today's working files."""
+    meta, items = previous['meta'], previous['items']
+    require(previous['candidate'] == digest(dict(meta=meta, items=items)), 'invalid review inventory')
+    require(meta['version']==6 and meta.get('comparison')=='net' and meta.get('worktree'),
+            'provide collect --target REF --worktree inventory')
+    require(meta['repo']==os.getcwd(), 'different repository')
+    expected = {item['path']:item['after'] for item in items if 'path' in item}
+    def checked_index():
+        require(commit('HEAD')==meta['head'] and commit(meta['target_ref'])==meta['target']
+                and os.fsdecode(git('rev-parse','--abbrev-ref','HEAD').rstrip())==meta['branch'],
+                'review branch, HEAD or target changed')
+        require(git('merge-base','--all',meta['target'],meta['head']).decode().split()==[meta['base']],
+                'review base changed')
+        return index_delta(meta['base'])
+    actual = checked_index()
+    require(actual == checked_index(), 'index changed during comparison')
+    extra = sorted(actual.keys()-expected.keys())
+    missing = sorted(expected.keys()-actual.keys())
+    changed = sorted(k for k in expected.keys() & actual.keys() if expected[k]!=actual[k])
+    return dict(candidate=previous['candidate'], matches=actual==expected,
+                extra=extra, missing=missing, changed=changed)
+
+
+def scope_parser():
+    p = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+
     p.add_argument('--target', help='review changes from merge base to HEAD')
     p.add_argument('--worktree',action='store_true',help='include local changes, alone or with --target')
-    p.add_argument('--remote-tip',help='observed target commit for prepare, no network access')
     p.add_argument('--source', help='old remote source ref, or NEW for a confirmed new branch')
     p.add_argument('--behavior',action='append',default=[],metavar='SIGNAL=subject')
     p.add_argument('--rule',action='append',default=[],metavar='PATH',
@@ -861,7 +935,57 @@ def main():
     for flag in ('due','stage','later','prior','constraint','check'):
         p.add_argument('--'+flag,action='append',default=[],
                        metavar='ID=detail' if flag in ('stage','later','prior') else 'ID')
+    return p
+
+
+def binding(meta):
+    # HEAD can advance between reviews. Each new candidate still needs its own evidence.
+    return {k:v for k,v in meta.items() if k not in ('head','tree')}
+
+
+def main():
+    options = scope_parser()
+    p = argparse.ArgumentParser(parents=[options], allow_abbrev=False)
+    p.add_argument('action', choices=['project','staged','options','collect','verify','delta','reuse',
+                                      'compat','prepare','draft','summary'])
+    p.add_argument('--root-only', action='store_true')
+    p.add_argument('--options', help='JSON returned by options, instead of individual scope flags')
+    p.add_argument('--compat',action='store_true',help='opt in to isolated branch check during prepare')
+    p.add_argument('--remote-tip',help='observed target commit for prepare, no network access')
     args = p.parse_args()
+    # local_git deliberately strips ambient Git settings. Never report a match
+    # for the default repository/index when the caller selected another one.
+    for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'):
+        require(key not in os.environ, 'unsupported Git override: '+key)
+    defaults = vars(options.parse_args([]))
+    explicit = any(getattr(args,k)!=v for k,v in defaults.items())
+    require(not args.root_only or args.action=='project', '--root-only requires project')
+    if args.action in ('project','staged'):
+        require(not explicit and args.options is None and not args.compat and args.remote_tip is None,
+                'unexpected scope flags')
+        if args.action=='project':
+            return project(args.root_only)
+        result = staged(json.load(sys.stdin,object_pairs_hook=unique))
+        print(json.dumps(result))
+        return 0 if result['matches'] else 1
+    if args.options is not None:
+        require(args.action!='options' and not explicit,
+                'do not mix --options with individual scope flags')
+        saved = json.loads(args.options, object_pairs_hook=unique)
+        params = saved['params']
+        require(saved['checksum']==digest([params,saved['binding']]), 'invalid options checksum')
+        require(isinstance(params,list) and all(isinstance(v,str) for v in params), 'invalid parameters')
+        vars(args).update(vars(options.parse_args(params)))
+    if args.action=='options':
+        params = []
+        for k, default in defaults.items():
+            value = getattr(args,k)
+            if value!=default:
+                flag = '--'+k.replace('_','-')
+                if value is True:
+                    params.append(flag)
+                else:
+                    params.extend(flag+'='+v for v in (value if isinstance(value,list) else [value]))
     if args.batch is not None:
         require(len(args.batch)==1, 'choose a single batch')
         args.batch = args.batch[0]
@@ -873,6 +997,13 @@ def main():
     require(not args.worktree or not args.source, 'push history requires a committed candidate')
     require(not args.compat or (args.action=='prepare' and args.target), '--compat requires prepare --target')
     require(args.remote_tip is None or (args.action=='prepare' and args.target), '--remote-tip requires prepare --target')
+    if args.action=='options':
+        bound = binding(identity(args))
+        print(json.dumps(dict(params=params, binding=bound, checksum=digest([params,bound])),separators=(',',':')))
+        return
+    if args.options is not None:
+        require(isinstance(saved['binding'], dict), 'invalid options binding')
+        args.bound = saved['binding']
     if args.action=='compat':
         require(args.target and not args.worktree,'compat checks committed branches only')
         result = checked_compatibility(args,identity(args))

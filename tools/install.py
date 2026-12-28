@@ -37,6 +37,9 @@ def validate(name, folder):
     src = source(name)
     if not (src/'SKILL.md').is_file():
         raise ValueError('缺少 SKILL.md')
+    for script in (src/'kit.py', ROOT/'tools/paths.py'):
+        if not script.is_file():
+            raise ValueError('缺少路径脚本 ' + str(script))
     if folder.parent.name == '.agents' and not (src/'agents/openai.yaml').is_file():
         raise ValueError('缺少 Codex 调用策略')
     if 'disable-model-invocation: true' not in (src/'SKILL.md').read_text().split('---')[1]:

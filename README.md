@@ -188,7 +188,18 @@ python3 -I -B tools/bootstrap.py
 
 ### 默认只看统计
 
-在目标项目根目录运行命令。`KIT` 是 DeliveryKit 的绝对路径。`LOG` 指向一份主日志，`LOG1` 和 `LOG2` 指向同一项目的两份日志。请用真实文件路径。脚本拒绝软链接、项目归属不明或跨项目的日志。
+在目标项目根目录运行命令。`KIT` 由技能入口旁的 kit.py 输出。将 `ENTRY` 设为实际加载的 SKILL.md 绝对路径（可经过安装软链接），在同一 Shell 中运行以下命令。
+
+```bash
+KIT=$(python3 -I -B "${ENTRY%/*}/kit.py") || exit 1
+python3 -I -B "$KIT/tools/paths.py" --links "$ENTRY"
+python3 -I -B "$KIT/tools/paths.py" adapters/codex.md tools/observe.py
+python3 -I -B "$KIT/tools/paths.py" --from "$ENTRY" rules.md  # automate-delivery 入口
+```
+
+`--links` 列出 KIT 文档正文的行内本地文件链接，不加载目标内容。默认从 KIT 根目录定位文件，`--from` 按引用文档的真实目录解析相对链接。业务项目中的日志、规格和规则仍按项目路径传入。
+
+`LOG` 指向一份主日志，`LOG1` 和 `LOG2` 指向同一项目的两份日志。请用真实文件路径。脚本拒绝软链接、项目归属不明或跨项目的日志。
 
 ```bash
 python3 -I -B "$KIT/tools/observe.py" "$LOG"

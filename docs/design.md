@@ -355,6 +355,8 @@ python3 -I -B tools/upstream.py route --signal retry --signal repeated-failure
 
 `guide` 读取本地[范围工具说明](review-scope.md)，该文件纳入任务快照。单人同证据的轻量审核选 `light`，其余选 `standard`。分批和整审追加 `batch`，差量与复用追加 `reuse`。各段使用同一快照和独立回执。读取量不决定验收范围。
 
+method、principle、native、guide 均可在同一子命令后连续列出多个名称，例如 `python3 -I -B tools/upstream.py method code-quality review-spec --expect "$S"`。整批校验成功再输出，按回执去重，跳过已传 --seen 的项。单项保留原始字节，多项在各段前标注类型和名称。只对读完的段落复用回执。
+
 原文输出到 stdout，读取回执与诊断走 stderr。原则表列英文别名、中文名、情境信号、适用条件和锁定路径。CLI route 只返回匹配项，由 AI 核对实际前提。原则完整性按锁定树中 skills/principle-*/SKILL.md 的实际集合校验，目前要求全部映射，未映射则维持旧锁。24 是初始基线，不是永久数量限制。以版本、路径及片段标识生成回执，同一委托用 `--seen` 传已成功读取项，失败不登记。点名原则即使已读也重估判断。仅在上下文保留触发事实、原则和改变的判断，不另写日志。
 
 | 信号或纠偏 | 当前动作 |

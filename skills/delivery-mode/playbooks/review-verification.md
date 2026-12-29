@@ -7,3 +7,5 @@
 涉及界面效果或交互复现时，按[界面验证](../frontend/verification.md)选择证据，沿用本轮授权。
 
 运行前后核对 HEAD、相关文件实际内容及既有未提交改动。出现意外写入立即停止相关验证，报告影响，不擅自回滚。记录候选、命令、覆盖范围及实际结果。工作区与提交不一致时不得把工作区结果归给 HEAD。候选变化后重判证据。未运行、跳过、环境阻断与真实失败分开，缺少必需验证时保留未证。
+
+验证前保留同范围 collect 输出。验证结束和候选变化时用 `python3 -I -B "$KIT/tools/review_scope.py" validation --options "$OPTS"` 从标准输入核对 `{"previous":完整collect对象,"checks":[{"candidate":"原候选摘要","command":"命令","evidence":"脱敏结果或原因","paths":["相关目录或文件"],"result":"passed"}]}`。路径相对仓库根目录，含依赖，无法穷举时传空数组。验证工作区使用 --worktree。仅核对提交时，验证前后均须工作区和暂存区干净。工具只分类已记录的结果，current 表示同候选通过，prior_paths_unchanged 只说明前序通过且列出的路径无变化，needs_rerun 表示待复验。failed、blocked、skipped、not_run 保留原状。不得将前序结果算作当前通过或用分类代替必需检查。

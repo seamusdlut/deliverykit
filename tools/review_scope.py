@@ -138,6 +138,20 @@ def changes(layer, *refs):
         yield from describe(layer, status, old, new, [x,a], [y,b], content(x,a), content(y,b))
 
 
+def untracked_paths():
+    # Keep global hooks, filters, aliases and fsmonitor out of review Git.
+    # Read only the ignore path, with local configuration taking precedence.
+    args = ('config', '--no-includes', '--path', '--get', 'core.excludesFile')
+    home = Path.home()
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    settings = dict(env.ENV, HOME=str(home), XDG_CONFIG_HOME=str(config))
+    del settings['GIT_CONFIG_GLOBAL']
+    result = subprocess.run([env.GIT, *args], env=settings, capture_output=True)
+    require(result.returncode in (0, 1), 'cannot resolve Git ignore file')
+    ignore = os.fsdecode(result.stdout.removesuffix(b'\n')) if not result.returncode else str(config/'git/ignore')
+    return paths(git('-c', 'core.excludesFile='+ignore, 'ls-files', '--others', '--exclude-standard', '-z'))
+
+
 def workspace(head, base=None, *, status_only=False):
     require(not git('ls-files','-u','-z'), 'unmerged index')
     entries = {}
@@ -160,7 +174,7 @@ def workspace(head, base=None, *, status_only=False):
         current.add(path)
         entries.setdefault(path, ('000000','') if base else (mode,oid))
     if not status_only:
-        for path in paths(git('ls-files','--others','--exclude-standard','-z')):
+        for path in untracked_paths():
             require(not path.endswith('/'), 'untracked directory requires separate review: '+path)
             current.add(path)
             entries.setdefault(path, ('000000',''))
@@ -849,7 +863,57 @@ def summary(scope, report):
     return result
 
 
-def project(root_only):
+def clean_checkout(head):
+    # No global filters or external diff drivers. Fail closed on ambiguous state.
+    flags = ('--no-ext-diff', '--no-textconv', '--name-only', '-z')
+    return (not git('diff', '--cached', *flags, head, '--')
+            and not git('diff', *flags, '--') and not untracked_paths()
+            and commit('HEAD') == head)
+
+
+def validation(scope, request):
+    """Classify reported results, never grant coverage or approval."""
+    previous = request['previous']
+    diff = inventory_delta(scope, previous)
+    changes = set(diff['added'] + diff['removed'])
+    files = {item[key] for inventory in (scope, previous) for item in inventory['items']
+             if item['id'] in changes and 'path' in item for key in ('old', 'path') if key in item}
+    require(previous.get('kit_snapshot') == snapshot(), 'validation tool version changed')
+    require(isinstance(request['checks'], list) and request['checks'], 'missing validation checks')
+    same = scope['candidate'] == previous['candidate']
+    stable = not set(diff['changed_fields']).difference({'hints'}) and bool(files)
+    results = []
+    for check in request['checks']:
+        require(check['candidate'] == previous['candidate'], 'wrong validation candidate')
+        status = check['result']
+        require(status in ('passed', 'failed', 'blocked', 'skipped', 'not_run'), 'invalid validation result')
+        field(check, 'command')
+        field(check, 'evidence')
+        prefixes = check.get('paths', [])
+        require(isinstance(prefixes, list) and all(isinstance(x, str) and x.strip() and
+                not x.startswith('/') and '..' not in x.split('/') and str(Path(x)) == x
+                and x != '.' and not set('*?[]').intersection(x) for x in prefixes), 'invalid coverage paths')
+        if status == 'passed':
+            affected = any(f == x or f.startswith(x+'/') for x in prefixes for f in files)
+            status = ('current' if same else 'prior_paths_unchanged'
+                      if stable and prefixes and not affected else 'needs_rerun')
+        results.append(dict(check, classification=status))
+    return dict(candidate=scope['candidate'], checks=results)
+
+
+def merge_target(name, head):
+    ref = 'refs/heads/'+name
+    git('check-ref-format', ref)
+    tip = commit(ref)
+    occupied = git('for-each-ref','--format=%(refname)%00%(worktreepath)%00',ref)
+    worktree = occupied.split(b'\0', 2)[1]
+    ahead, behind = map(int, git('rev-list','--left-right','--count',head+'...'+tip).split())
+    require(commit(ref)==tip and commit('HEAD')==head, 'branch moved during inspection')
+    return dict(branch=name, tip=tip, worktree=os.fsdecode(worktree) or None,
+                ahead=ahead, behind=behind)
+
+
+def project(root_only, target=None):
     root = os.fsdecode(git('rev-parse', '--show-toplevel').removesuffix(b'\n'))
     if root_only:
         print(root)
@@ -868,6 +932,11 @@ def project(root_only):
             raise
         branch = None
 
+    if target is not None:
+        require(head and target.strip(), 'merge inspection requires HEAD and target')
+        print(json.dumps(dict(root=root, branch=branch, head=head, target=merge_target(target, head))))
+        return
+
     def cached(flag):
         return set(paths(git('diff', '--cached', '--no-renames', '--no-ext-diff', '--no-textconv',
                              flag, '--name-only', '-z', '--')))
@@ -875,7 +944,7 @@ def project(root_only):
     staged = cached('--ita-invisible-in-index')
     # An empty intent-to-add file has the same blob as its index placeholder.
     intent = cached('--ita-visible-in-index') - staged
-    untracked = paths(git('ls-files', '--others', '--exclude-standard', '-z'))
+    untracked = untracked_paths()
     modified = intent.union(workspace(head, status_only=True))
     print(json.dumps(dict(root=root, kit=str(env.ROOT), branch=branch, head=head,
                           staged=sorted(staged), unstaged=sorted(modified), untracked=sorted(untracked))))
@@ -947,7 +1016,8 @@ def main():
     options = scope_parser()
     p = argparse.ArgumentParser(parents=[options], allow_abbrev=False)
     p.add_argument('action', choices=['project','staged','options','collect','verify','delta','reuse',
-                                      'compat','prepare','draft','summary'])
+                                      'compat','prepare','draft','summary','validation'])
+    p.add_argument('--merge-target')
     p.add_argument('--root-only', action='store_true')
     p.add_argument('--options', help='JSON returned by options, instead of individual scope flags')
     p.add_argument('--compat',action='store_true',help='opt in to isolated branch check during prepare')
@@ -960,11 +1030,12 @@ def main():
     defaults = vars(options.parse_args([]))
     explicit = any(getattr(args,k)!=v for k,v in defaults.items())
     require(not args.root_only or args.action=='project', '--root-only requires project')
+    require(args.merge_target is None or (args.action=='project' and not args.root_only), 'use project --merge-target')
     if args.action in ('project','staged'):
         require(not explicit and args.options is None and not args.compat and args.remote_tip is None,
                 'unexpected scope flags')
         if args.action=='project':
-            return project(args.root_only)
+            return project(args.root_only, args.merge_target)
         version = snapshot()
         result = staged(json.load(sys.stdin,object_pairs_hook=unique))
         require(version==snapshot(), 'kit changed during staging check')
@@ -1012,7 +1083,7 @@ def main():
         result = checked_compatibility(args,identity(args))
         print(json.dumps(result))
         return COMPAT_EXIT[result['status']]
-    version = snapshot() if args.action in ('collect','prepare','summary','verify') else None
+    version = snapshot() if args.action in ('collect','prepare','summary','verify','validation') else None
     scope = collect(args)
     if args.action=='prepare':
         result = prepare(scope)
@@ -1024,6 +1095,14 @@ def main():
         result = draft(scope)
     elif args.action=='collect':
         result = scope
+        if not args.worktree:
+            result['clean_checkout'] = clean_checkout(scope['meta']['head'])
+    elif args.action=='validation':
+        request = json.load(sys.stdin, object_pairs_hook=unique)
+        if not args.worktree:
+            require(request['previous'].get('clean_checkout') is True and clean_checkout(scope['meta']['head']),
+                    'commit validation requires clean snapshots before and after, use --worktree')
+        result = validation(scope, request)
     else:
         result = {'verify':verify,'delta':delta,'reuse':reuse,'summary':summary}[args.action](
             scope,json.load(sys.stdin,object_pairs_hook=unique))

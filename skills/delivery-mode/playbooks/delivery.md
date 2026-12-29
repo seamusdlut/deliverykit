@@ -1,5 +1,7 @@
 # 交付核对
 
+本地合并前用 `python3 -I -B "$KIT/tools/review_scope.py" project --merge-target 分支名` 核对当前分支、目标占用路径和当前分支相对目标的领先及落后数。仅在异常时展开工作树列表。另用 project 检查工作区。
+
 逐项执行 [授权表](../gates.md)。查 PR 状态不启动跟进。提交前检查实际差异、项目必要检查和暂存边界。普通暂存提交前，把已审的分支工作区 collect 清单从标准输入传给 `python3 -I -B "$KIT/tools/review_scope.py" staged`。核对 candidate 与回执。将实际拟提交内容与已审净差异逐项核对，尤其检查部分暂存、工作区已撤回但暂存仍保留的修改及漏加文件。差异部分补审，不能把工作区结论套给提交。PR 描述和提交说明遵循 [文档规则](../documentation.md)。
 
 交付涉及界面时，按[界面验证](../frontend/verification.md)区分已验证操作、环境限制和待人工验收项。

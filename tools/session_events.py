@@ -73,7 +73,7 @@ def window(days, now, anchor=None):
     return max(limit, anchor) if anchor else limit, bool(anchor and anchor < limit)
 
 
-def session(path, project):
+def session(path, project, *, header_only=False, fingerprints=None):
     path = path.absolute()
     if any(p.is_symlink() for p in (path, *path.parents)) or not path.is_file():
         raise ValueError('unsupported file')
@@ -112,7 +112,14 @@ def session(path, project):
             raise ValueError('unknown adapter')
         if not belongs(project, meta['cwd']) or not isinstance(meta['id'], str) or not meta['id']:
             raise ValueError('invalid attribution')
+        if header_only:
+            return host,meta['id']
+        if fingerprints is not None and not native:
+            fingerprints.append(hashlib.sha256(header.rstrip(b'\r\n')).digest())
+        snapshots, messages = set(), Counter()
         for raw in chain(prefix, stream):
+            if fingerprints is not None:
+                fingerprints.append(hashlib.sha256(raw.rstrip(b'\r\n')).digest())
             try:
                 event = json.loads(raw)
             except (UnicodeError, ValueError):
@@ -157,6 +164,13 @@ def session(path, project):
                 raise ValueError('missing session identity')
             if native:
                 kind = event.get('type')
+                if kind == 'file-history-snapshot':
+                    key = event.get('messageId')
+                    if (not isinstance(key,str) or not key.strip() or event.get('isSidechain',False) is not False
+                            or event.get('entrypoint','cli')!='cli'):
+                        raise ValueError('invalid Qoder snapshot')
+                    snapshots.add(key)
+                    continue
                 if event.get('sessionId') != meta['id'] or event.get('isSidechain',False) is not False:
                     raise ValueError('invalid Qoder main session')
                 if kind == 'workspace-directories':
@@ -167,6 +181,10 @@ def session(path, project):
                     continue
                 if 'cwd' not in event or event.get('entrypoint') != 'cli' or event.get('isSidechain') is not False:
                     raise ValueError('missing Qoder CLI attribution')
+                if kind in ('user','assistant') and isinstance(event.get('message'),dict):
+                    uid = event.get('uuid')
+                    if isinstance(uid,str):
+                        messages[uid] += 1
                 if kind == 'attachment':
                     continue
             if 'type' not in event:
@@ -177,6 +195,8 @@ def session(path, project):
             if nested.get('id') and isinstance(nested['id'],str):
                 event['event_id'] = ('codex-item',nested['id'])
             records.append(event)
+    if any(messages[key]!=1 for key in snapshots):
+        raise ValueError('ambiguous or missing Qoder snapshot owner')
     if native and not any(e['type'] in ('user','assistant') for e in records):
         raise ValueError('missing Qoder messages')
     return (host,meta['id']), records, gaps
@@ -307,15 +327,42 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
     summaries, pools = [], []
     focused = None
     unclassified = {}
+    # Group headers first so only duplicate sessions need a prefix comparison.
+    groups = {}
+    errors = (ValueError, KeyError, TypeError, OSError, AttributeError, RuntimeError, OverflowError)
     for number,path in enumerate(paths,1):
         try:
-            sid, records, lost = session(path, project)
-        except (ValueError, KeyError, TypeError, OSError, AttributeError, RuntimeError, OverflowError):
+            sid = session(path,project,header_only=True)
+            groups.setdefault(sid,[]).append((number,path))
+        except errors:
             rejected += 1
+    conflicts = 0
+    for sid,files in groups.items():
+        best = None
+        conflict = False
+        for number,path in files:
+            hashes = [] if len(files)>1 else None
+            try:
+                actual, rows, missing = session(path,project,fingerprints=hashes)
+                if actual!=sid:
+                    raise ValueError('changed session identity')
+            except errors:
+                rejected += 1
+                continue
+            if best is not None:
+                duplicate += 1
+                prior = best[3]
+                if any(a!=b for a,b in zip(prior,hashes)):
+                    conflict = True
+                if len(hashes)<=len(prior):
+                    continue
+            best = number,rows,missing,hashes
+        if conflict:
+            conflicts += 1
             continue
-        if sid in accepted:
-            duplicate += 1
+        if best is None:
             continue
+        number,records,lost,_ = best
         accepted.add(sid)
         gaps += lost
         timed = []
@@ -378,7 +425,7 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
         if pairs:
             result[label] = dict(sessions=sessions, days=days, repeated=sessions>=2 and days>=2)
     report = dict(start=start.isoformat(), end=now.isoformat(), sessions=len(accepted),
-                  eligible=len(messages), rejected=rejected, duplicate=duplicate, gaps=gaps,
+                  eligible=len(messages), rejected=rejected, duplicate=duplicate, conflicts=conflicts, gaps=gaps,
                   untimed=untimed, in_window=len(summaries), summaries=summaries,
                   hosts=dict(Counter(sid[0] for sid in accepted)),
                   workflow=workflow.overview(summaries),signals=result if messages else '不可判定')

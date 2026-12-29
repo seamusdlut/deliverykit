@@ -79,6 +79,7 @@ deliverykit/
     principles.md                   唯一原则映射
     delivery-scope.md               批次、适用验收与修复边界
     architecture.md                 架构取舍与复杂度判断
+    domain-derivation.md            从业务用例推导领域模型并核对语义
     documentation.md                文档同步
     worker.md                       只读复核契约
     playbooks/{investigate,design,prototype,implement,review,delivery}.md

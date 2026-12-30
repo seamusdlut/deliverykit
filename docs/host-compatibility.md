@@ -17,8 +17,8 @@
 - Codex 使用 session_meta 头，CLI 也可使用采集时可信包装的 deliverykit.capture 头。后者 payload 有 id、绝对 cwd，可显式标 host 为 codex。裸 CLI 数据缺项目归属则拒绝。
 - Qoder IDE 按[官方 Transcript 说明](https://docs.qoder.com/extensions/hooks)识别 session_meta、sessionId、data.meta_type=session_info。使用已确认的 transcript_path，不从目录名推断项目。头部无 cwd 时须有可核实的首条事件，每条记录都要求同一 sessionId 和项目内 cwd。缺少必要字段、身份冲突或混合会话时整份拒绝。无需安装 Hook。
 - Qoder CLI 流式记录接受含 session_id 与绝对 cwd 的 system/init，或可信封装且 payload.host 为 qoder 的 capture。只映射结构匹配的 user、assistant 工具调用、结果与结束状态。其他版本格式不猜测。
-- Qoder CLI 原生主日志取用户指定的 `~/.qoder/projects/<项目>/<会话>.jsonl`。首行须为 `workspace-directories`。逐次检查 directories 全部归属当前项目，逐行核对 sessionId。消息须有项目内 cwd、entrypoint=cli、isSidechain=false。混入其他项目、会话或子会话时整份拒绝。路径名不能代替归属证据。
-- 统一层按宿主和会话 ID 去重。只有带时区时间戳的用户输入可以提供跨天信号。缺少调用结果不推断成功。跨宿主比较须先确认输入、采集覆盖和指标口径一致，无法比较的字段留空。
+- Qoder CLI 原生主日志取用户指定的 `~/.qoder/projects/<项目>/<会话>.jsonl`。首行须为 `workspace-directories`。逐次检查 directories 全部归属当前项目，逐行核对 sessionId。仅 file-history-snapshot 可缺 sessionId，其 messageId 必须唯一匹配本文件中已验证主消息的 uuid，允许快照先出现。快照不计事件，显式归属冲突仍拒绝。消息须有项目内 cwd、entrypoint=cli、isSidechain=false。混入其他项目、会话或子会话时整份拒绝。路径名不能代替归属证据。
+- 统一层按宿主和会话 ID 去重。通过归属检查的多份记录按行比较，完全一致只计一次，前缀一致取最长版本。若内容分叉，整组排除并增加 conflicts。duplicate 记录重复份数。只有带时区时间戳的用户输入可以提供跨天信号。缺少调用结果不推断成功。跨宿主比较须先确认输入、采集覆盖和指标口径一致，无法比较的字段留空。
 - 启用时间仅表示当前链接和规则快照在本机记录过，不能证明使用了该版本。跨目录选择较晚匹配时间，避免把新机器未启用时的历史当作效果证据。
 
 ### Codex 会话统计
@@ -46,9 +46,9 @@ observe 在指定主日志内配对，signals 仅在每份日志的指定时间�
 | status | ok 或 failed 表示工具报告的结果。pending 表示窗口内未见配对回执。unknown 表示有回执但成败未证 |
 | snapshot、candidate | V1、C1 等按实际返回的完整摘要分别编号。同一份报告含对比的前后两侧共用编号，不跨报告比较 |
 | workflow.reviews | 同一会话内按快照和候选关联 verify、summary 的回执事件号。少任一标识时只保留原步骤。空列表表示未观察到匹配回执，是否需要审核取决于任务 |
-| 跨会话 workflow | sessions_with_kit_evidence 为窗口内出现可识别 KIT 调用的会话数，actions 为各类 KIT 调用次数，含失败和待回执。snapshots 按版本分别统计涉及的会话数，同一会话可涉及多版 |
+| 跨会话 workflow | sessions_with_kit_evidence 为窗口内出现可识别 KIT 调用的会话数，actions 为各类 KIT 调用次数，含失败和待回执。outcomes 按动作分列结果。snapshots 按版本分别统计涉及的会话数，同一会话可涉及多版 |
 
-项目测试 test 和其他技能调用 other_skill 只作时间线参考，不进入 KIT 调用统计。外部技能默认用 X1、X2 等报告内编号区分。明确需要查看名称时，对 observe 或 signals 加 `--skill-names`。仅展示符合格式的小写名称，可含命名空间。路径、疑似凭据和无法判定的名称仍用编号。名称可能包含内部信息，分享前请核对。一次调用不代表整个会话采用了某套流程。取消按会话输出的 unverified 和跨会话 unverified_sessions，避免把调查、普通会话或混合任务计为缺步骤。
+读取 KIT 的 gates.md、principles.md 记为 rule，只显示白名单名称。直接读取剧本及技能文件时，按 KIT 根目录、简单 Shell 命令中可展开的 `$KIT` 或已核实的安装链接识别。来源不明的同名记录标 source=unconfirmed。项目 AGENTS.md 和 AGENTS-*.md 只记 project_rule，不输出路径。未确认的同名技能读取只留在时间线，不并入 workflow.skills。来源未确认的记录、项目规约、项目测试 test 和其他技能调用 other_skill 均不进入 KIT 调用统计。外部技能默认用 X1、X2 等报告内编号区分。明确需要查看名称时，对 observe 或 signals 加 `--skill-names`。仅展示符合格式的小写名称，可含命名空间。路径、疑似凭据和无法判定的名称仍用编号。名称可能包含内部信息，分享前请核对。一次调用不代表整个会话采用了某套流程。取消按会话输出的 unverified 和跨会话 unverified_sessions，避免把调查、普通会话或混合任务计为缺步骤。
 
 **如何判断是否读取过技能**
 
@@ -56,7 +56,7 @@ observe 在指定主日志内配对，signals 仅在每份日志的指定时间�
 - `via=upstream` 按 method、principle、native 分开统计，只展示本地目录已登记的名称。一次批量命令在时间线上保留一条步骤，在 names 和 outcomes 里逐项核对。单条命令用退出状态，带 `--seen` 的成功请求若输出为空则标 skipped。帮助命令不计入读取。复合脚本只计能匹配读取回执或标题的条目。同一脚本多次请求同一项时，共享输出无法确认各次归属，省略该项。脚本输出被管道消费时，回执只能证明脚本取到了内容。
 - 版本只关联成功校验的明确快照或与本地锁定来源、内容摘要匹配的方法回执。不要按附近的快照猜测。未识别的自动注入、旧版方法或复杂命令可能漏记。跨会话查 `summaries[].workflow.skills`，按步骤的 event、result 定位顺序和失败原因。
 
-Qoder 一条消息包含多份回执时，按 tool_use_id 分别读取各块，忽略无法归属的外层输出。命令只给出 `$R` 或 `$U` 等变量名时，须有配对的候选、快照或上游读取证据才计入流程。仅打印带引号的管道符不算执行。
+Qoder 一条消息包含多份回执时，按 tool_use_id 分别读取各块，忽略无法归属的外层输出。审核脚本路径无法确认、或命令只给出 `$R` 或 `$U` 等变量名时，须有配对的候选、快照或上游读取证据才计入流程。仅打印带引号的管道符不算执行。
 
 剧本默认按链接阅读。需要带版本的原文时可用 `python3 -I -B "$KIT/tools/upstream.py" playbook review --expect "$S"`，首行给出剧本名与快照。无需为统计重复读取。
 

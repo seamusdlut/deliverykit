@@ -275,7 +275,17 @@ def identity(args):
     require(git('rev-parse','--show-prefix') == b'\n', 'run from repository root')
     head = commit('HEAD')
     spec = {name:spec_digest(name) for name in args.spec}
-    info = dict(version=6, repo=os.getcwd(), head=head, tree=git('rev-parse',head+'^{tree}').decode().strip(),
+    names = {project_path(name) for name in args.candidate_spec}
+    external = {str(Path(k).absolute().relative_to(Path.cwd())) for k in spec}
+    require(names.isdisjoint(external),'ambiguous specification source')
+    candidate_spec = {}
+    if names:
+        if args.worktree:
+            candidate_spec = {name:spec_digest(name) for name in names}
+        else:
+            candidate_spec = tree_hashes(head,lambda path:str(path) in names,sorted(names))
+            require(candidate_spec.keys()==names,'missing candidate specification')
+    info = dict(version=7, candidate_spec=candidate_spec, repo=os.getcwd(), head=head, tree=git('rev-parse',head+'^{tree}').decode().strip(),
                 branch=os.fsdecode(git('rev-parse','--abbrev-ref','HEAD').rstrip()),
                 spec=spec, target_ref=args.target, source_ref=args.source, requirements=sorted(args.requirement))
     scope = acceptance(args)
@@ -299,43 +309,84 @@ def identity(args):
     return info
 
 
+def project_path(name):
+    path = Path(name)
+    require(path.parts and not path.is_absolute() and '..' not in path.parts,
+            'expected project-relative path: '+name)
+    return str(path)
+
+
+def tree_hashes(ref, wanted, names=(), *, parents=()):
+    hashes = {}
+    for row in paths(git('ls-tree','-rtz',ref,'--',*names)):
+        header, name = row.split('\t',1)
+        mode, _, oid = header.split()
+        path = Path(name)
+        if mode in ('120000','160000') and path in parents:
+            raise ValueError('link in rule directory: '+name)
+        if wanted(path):
+            require(mode in ('100644','100755'), 'expected regular file: '+name)
+            hashes[name] = hashlib.sha256(content(mode,oid)).hexdigest()
+    return hashes
+
+
+def change_status(before, after):
+    if before == after:
+        return 'same' if before else None
+    return 'added' if not before else 'removed' if not after else 'changed'
+
+
 def project_rules(meta, items, extra):
-    """Bind candidate rules, including both sides of a rename, without following links."""
+    """Compare both branches to their common base, including deleted policies."""
     dirs = {Path('.')}
     for item in items:
         if 'path' in item:
-            for name in (item['old'], item['path']):
+            for name in (item['old'],item['path']):
                 dirs.update(Path(name).parents)
-    explicit = set()
-    for name in extra:
-        path = Path(name)
-        require(path.parts and not path.is_absolute() and '..' not in path.parts,
-                'expected project-relative rule: '+name)
-        explicit.add(str(path))
+    explicit = {project_path(name) for name in extra}
 
     def wanted(path):
         return (str(path) in explicit or
                 (path.parent in dirs and (path.name == 'AGENTS.md' or path.match('AGENTS-*.md'))))
 
-    hashes = {}
+    base = meta.get('base',meta['head'])
+    parents = dirs | {d for name in explicit for d in Path(name).parents}
+    baseline = tree_hashes(base,wanted,parents=parents)
+    target = baseline
+    if meta.get('target',base)!=base:
+        target = tree_hashes(meta['target'],wanted,parents=parents)
     if meta['target_ref'] and not meta.get('worktree'):
-        for row in paths(git('ls-tree','-rz',meta['head'])):
-            header, name = row.split('\t',1)
-            if wanted(Path(name)):
-                mode, kind, oid = header.split()
-                require(mode in ('100644','100755'), 'expected regular rule: '+name)
-                hashes[name] = hashlib.sha256(content(mode,oid)).hexdigest()
+        candidate = tree_hashes(meta['head'],wanted,parents=parents)
     else:
-        names = explicit.copy()
+        names = explicit | baseline.keys() | target.keys()
         for directory in dirs:
             require(not any(d.is_symlink() for d in (directory,*directory.parents)),
                     'symlink in rule directory: '+str(directory))
-            if directory.is_dir():
+            try:
                 names.update(str(p) for p in directory.iterdir() if wanted(p))
-        hashes = {name:spec_digest(name) for name in names}
-    require(explicit <= hashes.keys(), 'missing project rules: '+str(sorted(explicit-hashes.keys())))
-    return {name:dict(sha256=sha, explicit=name in explicit, required=name in explicit or Path(name).name=='AGENTS.md')
-            for name,sha in sorted(hashes.items())}
+            except (FileNotFoundError,NotADirectoryError):
+                continue
+        candidate = {}
+        for name in names:
+            path = Path(name)
+            require(not any(d.is_symlink() for d in path.parents),'symlink in rule path: '+name)
+            try:
+                path.lstat()
+            except (FileNotFoundError,NotADirectoryError):
+                continue
+            candidate[name] = spec_digest(name)
+    known = baseline.keys() | candidate.keys() | target.keys()
+    require(explicit <= known,'missing project rules: '+str(sorted(explicit-known)))
+    rules = {}
+    for name in sorted(known):
+        old, new, upstream = baseline.get(name),candidate.get(name),target.get(name)
+        status, target_status = change_status(old,new),change_status(old,upstream)
+        impact = status in ('changed','removed') or target_status in ('added','changed','removed')
+        rules[name] = dict(sha256=new, baseline_sha256=old, target_sha256=upstream,
+                           status=status, target_status=target_status, explicit=name in explicit,
+                           required=impact or name in explicit or Path(name).name=='AGENTS.md',
+                           needs_impact=impact)
+    return rules
 
 
 def classify_signals(items, requested):
@@ -388,7 +439,17 @@ def ids(scope):
     return {i['id'] for i in scope['items']}
 
 
+def required_fields(row, keys, prefix=''):
+    require(isinstance(row,dict),'expected object at '+(prefix.rstrip('.') or 'report'))
+    for key in keys:
+        require(key in row, f"missing field '{prefix}{key}'")
+
+
+RECEIPT_FIELDS = ('ids','status','standards','specification','evidence')
+
+
 def expand(scope, report):
+    required_fields(report,('candidate',))
     if 'groups' in report:
         require(report['candidate']==scope['candidate'], 'stale numbered draft')
         require(set(report)<={'candidate','groups','behaviors','blockers','rules','excluded_hints'},
@@ -397,7 +458,8 @@ def expand(scope, report):
         assignments, receipts = [], []
         groups = report.pop('groups')
         require(isinstance(groups,list), 'expected numbered groups')
-        for row in groups:
+        for n,row in enumerate(groups):
+            required_fields(row,('unit',*RECEIPT_FIELDS),f'groups[{n}].')
             numbers = row['ids']
             require(isinstance(numbers,list) and numbers and all(
                 type(n) is int and 1<=n<=len(scope['items']) for n in numbers), 'invalid item number')
@@ -410,15 +472,17 @@ def expand(scope, report):
         return report
     require(set(report)<={'candidate','single','behaviors','blockers','rules','excluded_hints'}, 'mixed report formats')
     row = report['single']
+    required_fields(row,RECEIPT_FIELDS,'single.')
     require('candidate' not in row and 'unit' not in row, 'unexpected single receipt identity')
     return dict({k:report[k] for k in ('behaviors','blockers','rules','excluded_hints') if k in report},
                 candidate=report['candidate'], assignments=[dict(unit='main',ids=row['ids'])],
                 receipts=[dict(row,unit='main',candidate=report['candidate'])])
 
 
-def field(row, key):
-    value = row.get(key)
-    require(isinstance(value,str) and value.strip(), 'missing '+key)
+def field(row, key, prefix=''):
+    required_fields(row,(key,),prefix)
+    value = row[key]
+    require(isinstance(value,str) and value.strip(), f"expected non-empty field '{prefix}{key}'")
     return value
 
 
@@ -429,18 +493,19 @@ def check_behaviors(scope, report):
     unverified = []
     for key,row in rows.items():
         require(isinstance(row,dict), 'invalid behavior receipt')
-        status = field(row,'status')
+        prefix = f'behaviors.{key}.'
+        status = field(row,'status',prefix)
         if status in ('na','unverified'):
-            field(row,'reason')
+            field(row,'reason',prefix)
             if status=='unverified':
                 unverified.append(key)
             continue
         require(status in ('static','reproduced'), 'invalid behavior status')
-        field(row,'evidence')
+        field(row,'evidence',prefix)
         if status=='reproduced':
-            field(row,'command')
+            field(row,'command',prefix)
         for check in expected[key]['checks']:
-            field(row,check)
+            field(row,check,prefix)
     return sorted(expected.keys()-rows.keys()), sorted(unverified)
 
 
@@ -453,15 +518,16 @@ def check_blockers(scope, report):
     base = scope['meta'].get('base',scope['meta']['head'])
     wanted = ids(scope)
     requirements = {i['id'] for i in scope['items'] if i['kind']=='requirement'}
-    for row in rows:
-        require(isinstance(row,dict) and field(row,'item') in wanted, 'unknown blocker item')
-        require(field(row,'base')==base, 'wrong blocker baseline')
-        for key in ('case','baseline','current','impact'):
-            field(row,key)
-        attribution = field(row,'attribution')
+    for n,row in enumerate(rows):
+        prefix = f'blockers[{n}].'
+        require(field(row,'item',prefix) in wanted, 'unknown blocker item')
+        require(field(row,'base',prefix)==base, 'wrong blocker baseline')
+        for key in ('case','baseline','current','impact','counterevidence'):
+            field(row,key,prefix)
+        attribution = field(row,'attribution',prefix)
         require(attribution in ('new','expanded','existing'), 'invalid blocker attribution')
         if attribution=='existing':
-            require(field(row,'requirement') in requirements, 'existing blocker needs active requirement ID')
+            require(field(row,'requirement',prefix) in requirements, 'existing blocker needs active requirement ID')
     return len(rows)
 
 
@@ -476,7 +542,12 @@ def check_rules(scope, report):
         if isinstance(row.get('reason'),str) and row['reason'].strip():
             if row.get('status') == 'na' and not rule['required']:
                 continue
-            if (row.get('status') == 'full' and row.get('sha256') == rule['sha256']
+            if rule['needs_impact'] and not (
+                    isinstance(row.get('impact'),str) and row['impact'].strip()
+                    and all(k in row and row[k]==rule[k] for k in ('baseline_sha256','target_sha256'))):
+                missing.append(name)
+                continue
+            if (row.get('status') == 'full' and 'sha256' in row and row['sha256'] == rule['sha256']
                     and isinstance(row.get('evidence'),str) and row['evidence'].strip()):
                 continue
         missing.append(name)
@@ -520,22 +591,30 @@ def evidence_gaps(scope, report):
 
 
 def verify(scope, report):
+    original = report
     report = expand(scope, report)
+    form = 'groups' if 'groups' in original else 'single' if 'single' in original else 'receipts'
     require(report['candidate']==scope['candidate'], 'stale candidate')
     wanted = ids(scope)
     assigned = {}
-    for row in report['assignments']:
+    required_fields(report,('assignments','receipts'))
+    require(isinstance(report['assignments'],list) and isinstance(report['receipts'],list),
+            'expected assignments and receipts lists')
+    for n,row in enumerate(report['assignments']):
+        required_fields(row,('ids','unit'),f'assignments[{n}].')
         for key in row['ids']:
             require(key in wanted and key not in assigned,'invalid or duplicate assignment')
-            assigned[key] = field(row,'unit')
+            assigned[key] = field(row,'unit',f'assignments[{n}].')
     done = set()
-    for row in report['receipts']:
+    for n,row in enumerate(report['receipts']):
+        prefix = 'single.' if form=='single' else f'{form}[{n}].'
+        required_fields(row,('candidate','unit',*RECEIPT_FIELDS),prefix)
         require(row['candidate']==scope['candidate'], 'stale receipt')
         for key in ('unit','standards','specification','evidence'):
-            field(row,key)
+            field(row,key,prefix)
         require(row['status'] in ('reviewed','alternative'), 'incomplete receipt')
         if row['status']=='alternative':
-            field(row,'reason')
+            field(row,'reason',prefix)
         for key in row['ids']:
             require(key not in done and assigned.get(key)==row['unit'], 'duplicate or unassigned receipt')
             done.add(key)
@@ -597,6 +676,9 @@ def inventory_delta(scope, previous):
                   added=sorted(ids(scope)-ids(previous)), removed=sorted(ids(previous)-ids(scope)),
                   unchanged_ids=sorted(ids(previous)&ids(scope)))
     if 'acceptance' in old or 'acceptance' in new:
+        before, after = (m.get('acceptance',{}).get('mapping',{}) for m in (old,new))
+        result['acceptance_changes'] = {k:dict(before=before.get(k),after=after.get(k))
+                                        for k in sorted(before.keys()|after.keys()) if before.get(k)!=after.get(k)}
         result['removed_requirements'] = sorted(set(old['requirements'])-set(new['requirements']))
     require(re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}',old['head']) and commit(old['head'])==old['head'],
             'expected a full previous commit ID')
@@ -822,6 +904,9 @@ def prepare(scope):
                 counts=Counter(i['kind'] for i in scope['items']),
                 basis={k:meta[k] for k in ('branch','head','base','target','source','worktree','acceptance') if k in meta},
                 rules={k:v['required'] for k,v in meta['rules'].items()},
+                rule_changes={k:[v['status'],v['target_status']] for k,v in meta['rules'].items()
+                              if v['needs_impact'] or v['status']=='added'},
+                specs=dict(candidate=meta['candidate_spec'],external=meta['spec']),
                 hints={i['path']+'@'+i['layer']:dict(file=i['id'],signals=meta['hints'][i['id']])
                        for i in scope['items'] if i['id'] in meta['hints']})
 
@@ -846,6 +931,10 @@ def draft(scope):
     if scope['meta']['rules']:
         result['rules'] = {k:dict(sha256=v['sha256'],status='pending',reason='',evidence='')
                            for k,v in scope['meta']['rules'].items()}
+        for name,rule in scope['meta']['rules'].items():
+            if rule['needs_impact']:
+                result['rules'][name].update(baseline_sha256=rule['baseline_sha256'],
+                                             target_sha256=rule['target_sha256'],impact='')
     return result
 
 
@@ -967,7 +1056,7 @@ def staged(previous):
     """Compare the proposed tree to a frozen net review, never to today's working files."""
     meta, items = previous['meta'], previous['items']
     require(previous['candidate'] == digest(dict(meta=meta, items=items)), 'invalid review inventory')
-    require(meta['version']==6 and meta.get('comparison')=='net' and meta.get('worktree'),
+    require(meta['version']==7 and meta.get('comparison')=='net' and meta.get('worktree'),
             'provide collect --target REF --worktree inventory')
     require(meta['repo']==os.getcwd(), 'different repository')
     expected = {item['path']:item['after'] for item in items if 'path' in item}
@@ -996,7 +1085,8 @@ def scope_parser():
     p.add_argument('--behavior',action='append',default=[],metavar='SIGNAL=subject')
     p.add_argument('--rule',action='append',default=[],metavar='PATH',
                    help='additional applicable rule in the candidate; repeat for each file')
-    p.add_argument('--spec',action='append',default=[])
+    p.add_argument('--spec',action='append',default=[],help='independent specification from disk')
+    p.add_argument('--candidate-spec',action='append',default=[],help='specification from reviewed candidate')
     p.add_argument('--requirement',action='append',default=[])
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--batch',metavar='ID',action='append')
@@ -1016,7 +1106,7 @@ def main():
     options = scope_parser()
     p = argparse.ArgumentParser(parents=[options], allow_abbrev=False)
     p.add_argument('action', choices=['project','staged','options','collect','verify','delta','reuse',
-                                      'compat','prepare','draft','summary','validation'])
+                                      'compat','prepare','draft','summary','validation','rules'])
     p.add_argument('--merge-target')
     p.add_argument('--root-only', action='store_true')
     p.add_argument('--options', help='JSON returned by options, instead of individual scope flags')
@@ -1083,7 +1173,7 @@ def main():
         result = checked_compatibility(args,identity(args))
         print(json.dumps(result))
         return COMPAT_EXIT[result['status']]
-    version = snapshot() if args.action in ('collect','prepare','summary','verify','validation') else None
+    version = snapshot() if args.action in ('collect','prepare','summary','verify','validation','rules') else None
     scope = collect(args)
     if args.action=='prepare':
         result = prepare(scope)
@@ -1091,6 +1181,10 @@ def main():
             result['target_impact'] = target_impact(scope,args.remote_tip)
         if args.compat:
             result['compatibility'] = checked_compatibility(args,scope['meta'])
+    elif args.action=='rules':
+        meta = scope['meta']
+        result = dict(rules=meta['rules'],baseline=meta.get('base',meta['head']),
+                      target=meta.get('target'),source='worktree' if args.worktree else meta['head'])
     elif args.action=='draft':
         result = draft(scope)
     elif args.action=='collect':
@@ -1120,5 +1214,7 @@ def main():
 if __name__=='__main__':
     try:
         sys.exit(main())
-    except (ValueError, OSError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
+    except KeyError as error:
+        sys.exit(f"review scope unavailable: missing field {error}")
+    except (ValueError, OSError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit('review scope unavailable: '+str(error))

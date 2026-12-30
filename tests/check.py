@@ -46,7 +46,109 @@ def message(day=0, text='先给摘要 '+SENTINEL):
                 payload=dict(type='user_message', message=text))
 
 
+def reference_names():
+    return {'方法':set(u.load(LOCK)['methods']),
+            '原则':{name for row in u.principles().values() for name in row[:2]},
+            '原生技能':set(u.NATIVE), '指南':set(u.guide_sections())}
+
+
+def reading_references(body, names):
+    """Validate typed reading instructions in prose, skipping Markdown code examples."""
+    references = []
+    registered = set().union(*names.values())
+    # Match code spans first, so a quoted instruction cannot satisfy a route assertion.
+    tokens = re.compile(r'(?P<ticks>`+).*?(?P=ticks)'
+                        r'|读(?P<kind>'+'|'.join(names)+r')(?=\s|[a-zA-Z`])'
+                        r'|(?P<verb>读|用)\s+(?P<quote>`?)(?P<name>[a-z][a-z0-9-]*)(?P=quote)(?=[\s，。、]|$)')
+    item = re.compile(r'\s*`([^`\n]+)`')
+    joins = ('和','、','与','及','或')
+    separator = re.compile(r'\s*['+''.join(joins)+r'](?=\s*(?:`(?!-|HEAD`)|[a-z]))')
+    fence = None
+    lines = body.splitlines()
+    for number,line in enumerate(lines,1):
+        if fence:
+            closing = line.strip()
+            if closing.startswith(fence) and not closing.strip(fence[0]):
+                fence = None
+            continue
+        if opening := re.match(r'\s*(`{3,}|~{3,})',line):
+            fence = opening[1]
+            continue
+
+        def error(reason):
+            raise ValueError(f'line {number}: {reason}: {line}')
+
+        for start in tokens.finditer(line):
+            if start['ticks']:
+                continue
+            if start['verb']:
+                name = start['name']
+                if start['verb']=='读' and name in registered:
+                    error('missing reading type')
+                if (start['verb']=='用' and not start['quote'] and name in names['方法']
+                        and not line[start.end():].lstrip().startswith('命令')):
+                    error('expected 读方法')
+                continue
+            kind, pos = start['kind'], start.end()
+            negative = line[:start.start()].endswith(('不','无需','禁止','不必','不得'))
+            text, following = line, number
+            while True:
+                match = item.match(text,pos)
+                if not match:
+                    error(f'expected backticks after 读{kind}')
+                if match[1] not in names[kind]:
+                    error(f'unknown {kind} {match[1]}')
+                if not negative:
+                    references.append((kind,match[1]))
+                if following<len(lines) and text[match.end():].strip() in joins:
+                    text += '\n'+lines[following]
+                    following += 1
+                more = separator.match(text,match.end())
+                if not more:
+                    break
+                pos = more.end()
+    return references
+
+
 class Checks(unittest.TestCase):
+    def test_reading_references(self):
+        import rule_audit
+        names=reference_names()
+        found=set()
+        for path in rule_audit.files('all'):
+            with self.subTest(path=path.relative_to(ROOT)):
+                found.update(reading_references(path.read_text(),names))
+        self.assertEqual({n for k,n in found if k=='方法'},names['方法'])
+        self.assertEqual({n for k,n in found if k=='指南'},names['指南'])
+
+    def test_reading_syntax(self):
+        names=reference_names()
+        text='读方法 `technical-writing` 和 `unslop`。读原则 `causes`。读原生技能 `automate-me`。读指南 `standard`、`batch`。'
+        self.assertEqual(reading_references(text,names),[
+            ('方法','technical-writing'),('方法','unslop'),('原则','causes'),
+            ('原生技能','automate-me'),('指南','standard'),('指南','batch')])
+        self.assertFalse(reading_references('不读方法 `eval`。举例 `eval`、`HEAD`、`--worktree`。读[设计](design.md)。',names))
+        self.assertFalse(reading_references('```md\n读方法 invalid\n```\n用 `eval` 命令。',names))
+        for bad in ('读方法 `eval` 或 `typo`','读方法 `eval` 和 `Correct`','读指南 `standard` 或 batch',
+                    '读方法 `eval`、\n`typo`','```md\nexample\n````\n读方法 `bad`',
+                    '读 causes','读 brainstorming','用 re-review','读 `grilling`','读方法 grilling',
+                    '读方法 `griling`','读方法 `causes`','读原则 `prototype`','读原生技能 `eval`',
+                    '读指南 `missing`','读方法 `technical-writing` 和 unslop','读指南 `standard`、batch'):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                reading_references(bad,names)
+
+    def test_reading_context(self):
+        names=reference_names()
+        for text in ('无需读方法 `grilling`','禁止读方法 `eval`','示例 `读方法 wrong`。',
+                     '用 eval 命令评估候选','`echo 读方法 bad`'):
+            with self.subTest(text=text):
+                self.assertEqual(reading_references(text,names),[])
+        for text in ('读方法 `eval` 或 `correct`','读方法 `eval`、\n  `correct`'):
+            with self.subTest(text=text):
+                self.assertEqual(reading_references(text,names),[('方法','eval'),('方法','correct')])
+        self.assertEqual(reading_references('读方法 `eval` 和 `--worktree` 参数。',names),[('方法','eval')])
+        self.assertEqual(reading_references('读方法 `eval` 和 `HEAD` 差异。',names),[('方法','eval')])
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -432,12 +534,12 @@ class Checks(unittest.TestCase):
                 if name == 'interrogate':
                     for unsafe in ('run a prototype','rerunning its command','Drop the rest'):
                         self.assertNotIn(unsafe,excerpt)
-                self.assertRegex(body,r'(?<!不)读 '+re.escape(name)+r'(?![a-z-])')
+                self.assertIn(('方法',name),reading_references(body,reference_names()))
         entry = (MODE/'SKILL.md').read_text()
         self.assertIn('生成实施计划或自查计划用 [设计]',entry)
         self.assertIn('独立审核（含既有计划）',entry)
         design = (MODE/'playbooks/design.md').read_text()
-        self.assertLess(design.index('读 plan-scope'),design.index('读 writing-plans'))
+        self.assertLess(design.index('读方法 `plan-scope`'),design.index('读方法 `writing-plans`'))
 
     def native_log(self):
         sid = 'native'
@@ -917,7 +1019,7 @@ class Checks(unittest.TestCase):
                 self.assertIn(marker,part)
                 for excluded in ('one commit each','Keep the rule table','Exceptions go'):
                     self.assertNotIn(excluded,part)
-                self.assertRegex(impl,r'读 '+name+r'(?![a-z-])')
+                self.assertIn(('方法',name),reading_references(impl,reference_names()))
         self.assertIn('只交候选，不执行',recap)
         self.assertNotIn('correct-proof',recap)
         for phrase in ('明确采纳并授权实施','历史反例','合法对照','未证','不自动触发 CI'):
@@ -954,7 +1056,7 @@ class Checks(unittest.TestCase):
         sample=json.loads(cli(SIG,'--semantic','--limit','1',mixed,cwd=self.project).stdout)
         self.assertEqual(sample['excerpts'][0]['excerpt'],note)
         excerpt = (SIG.parent/'SKILL.md').read_text()
-        self.assertIn('读 history-mining',excerpt)
+        self.assertIn('读方法 `history-mining`',excerpt)
         self.assertIn('history-mining',u.load(LOCK)['methods'])
 
     def test_25_activity(self):
@@ -1440,7 +1542,7 @@ class Checks(unittest.TestCase):
         rules=(MODE/'architecture.md').read_text()
         data=u.load(LOCK)
         for name in ('architect','codebase-design'):
-            self.assertIn('读 '+name,rules)
+            self.assertIn(('方法',name),reading_references(rules,reference_names()))
             self.assertIn(name,data['methods'])
         item=data['methods']['codebase-design']
         self.assertEqual(item['source'],'mattpocock-skills')
@@ -1614,11 +1716,11 @@ class Checks(unittest.TestCase):
 
     def test_44_loading(self):
         entry=(MODE/'SKILL.md').read_text()
-        self.assertNotIn('首次实质输出前读 unslop',entry)
-        self.assertIn('按需读 unslop',entry)
+        self.assertNotIn('首次实质输出前读方法 `unslop`',entry)
+        self.assertIn('按需读方法 `unslop`',entry)
         code=(MODE/'playbooks/review-code.md').read_text()
         for name in ('light','standard','batch','reuse'):
-            self.assertIn(name,code)
+            self.assertIn(('指南',name),reading_references(code,reference_names()))
         self.assertIn('同一根因只裁决一次',code)
         self.assertIn('文档受影响',(MODE/'playbooks/review.md').read_text())
 
@@ -1660,7 +1762,7 @@ class Checks(unittest.TestCase):
         for name in ('no-prose','eval'):
             item=u.load(LOCK)['methods'][name]
             self.assertEqual(item['source'],'pstack')
-            self.assertIn('读 '+name,rules)
+            self.assertIn(('方法',name),reading_references(rules,reference_names()))
             raw=u.git('pstack','show',u.load(LOCK)['sources']['pstack']['commit']+':'+item['path'])
             excerpt=u.select(raw,item['selector'])
             self.assertNotIn(b'Spawn N',excerpt)
@@ -1754,7 +1856,7 @@ class Checks(unittest.TestCase):
         ]:
             with self.subTest(method=name):
                 self.assertIn(name,methods)
-                self.assertRegex((MODE/(book+'.md')).read_text(),r'(?<!不)读 '+re.escape(name)+r'(?![a-z-])')
+                self.assertIn(('方法',name),reading_references((MODE/(book+'.md')).read_text(),reference_names()))
                 item=methods[name]
                 self.assertEqual(item['source'],source)
                 ref=u.load(LOCK)['sources'][source]['commit']

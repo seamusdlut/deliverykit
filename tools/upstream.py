@@ -126,17 +126,19 @@ def verify(data, refresh=None):
         require(value == item['sha256'], 'fragment mismatch: ' + name)
 
 
-def guide(name):
-    """Return a first-review guide or one independent supplement."""
+def guide_sections():
     text = (ROOT/GUIDE).read_text(encoding='utf-8')
     headings = list(re.finditer(r'^## (.+)$', text, re.M))
     require([h[1] for h in headings] == [
         '生成清单', '核对回执', '轻量审核', '分组与核对', '有条件地复用旧证据', '批次清单'
     ], 'review guide headings changed')
     group, reuse, batch = [h.start() for h in headings[-3:]]
-    parts = {'light': text[:group], 'standard': text[:reuse],
-             'reuse': text[reuse:batch], 'batch': text[batch:]}
-    return parts[name].encode()
+    return {'light': text[:group], 'standard': text[:reuse],
+            'reuse': text[reuse:batch], 'batch': text[batch:]}
+
+
+def guide(name):
+    return guide_sections()[name].encode()
 
 
 def receipt(initial, commit, path, content_digest):

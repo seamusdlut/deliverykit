@@ -6,13 +6,13 @@
 
 ## audit
 
-1. 读 no-prose。运行 `python3 -I -B "$KIT/tools/rule_audit.py" --expect "$S"`。指定单个技能时追加 delivery-mode 或 automate-delivery。只查 KIT 自有规则，单技能含宿主说明，delivery-mode 含范围工具说明。其他目标先明确范围，不回退为全量扫描。
+1. 读方法 `no-prose`。运行 `python3 -I -B "$KIT/tools/rule_audit.py" --expect "$S"`。指定单个技能时追加 delivery-mode 或 automate-delivery。只查 KIT 自有规则，单技能含宿主说明，delivery-mode 含范围工具说明。其他目标先明确范围，不回退为全量扫描。
 2. 按清单读原文。字节数不等于 token，重复句和断链只作线索。逐条区分已有机制保证、可自动检查、需专业判断和必须保留的操作约束。对照实际执行路径及测试，检查相同条件下是否要求相反动作、重复读取或重复裁决。核对例外、负例和不同角色，不能把必要的独立核实当冗余。
 3. 优先消除错误路径，再考虑类型、检查、测试、按需加载或删减。仅检查文案存在的断言不能证明行为受强制约束。给出当前证据、反证和受影响入口。未读部分列缺口，不按文件大小决定删除。不自动转 eval。
 
 ## eval
 
-读 eval。保留单项候选评估。专项委托按[评测文档](../../docs/evaluation.md)的“标准案例与离线评分”使用 `python3 -I -B "$KIT/tools/evaluate.py"`，数据仅来自本次指定的脱敏材料。
+读方法 `eval`。保留单项候选评估。专项委托按[评测文档](../../docs/evaluation.md)的“标准案例与离线评分”使用 `python3 -I -B "$KIT/tools/evaluate.py"`，数据仅来自本次指定的脱敏材料。
 
 - `eval cr`、`eval design` 分别选 cr、design 题组。先 list 核对范围。已有独立裁决时用 score 核对。没有回放时给出待测编号、运行条件和首个自然输入，标未证。不得自行填通过。
 - `eval compare` 用 compare 核对两份同条件记录。缺一侧先说明缺口，不能把当前执行两次当新旧版本。先报退化和未证，再列成本差异和样本量。判据满足也不自动采纳。

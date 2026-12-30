@@ -12,6 +12,8 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 **想审当前分支？** 只看结论用 `cr`，希望 AI 同时修复并复验用 `cr-fix`。[查看完整写法](#当前分支快捷指令)。
 
+**想在本地检查 Python 或 Java？** [手动扫描工作区、分支或存量模块](docs/local-complexity.md#检查范围与执行时机)。扫描工具需另行准备。
+
 ### 从想法到交付
 
 除了快捷指令，直接说目标、范围和限制即可。下面以“订单金额看不懂”为例，按当前阶段选一行发送。在 Qoder 中把开头的 `$` 换成 `/`。

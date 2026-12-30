@@ -1,0 +1,207 @@
+"""Collect literal, repository-relative source pairs without running a checkout."""
+
+import hashlib
+import os
+from pathlib import Path
+import stat
+import subprocess
+
+from review_scope import commit, digest, env, git, paths, require
+
+
+def validate(args):
+    for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'):
+        require(key not in os.environ, '不支持自定义 Git 环境 ' + key)
+    require(git('rev-parse', '--show-prefix') == b'\n', '请从 Git 仓库根目录执行')
+    require(not git('ls-files', '-u', '-z'), '索引有冲突，请先解决')
+    select_paths(args)
+    head = commit('HEAD')
+    target = base = None
+    if args.target is not None:
+        require(
+            args.target and git('rev-parse', '--is-shallow-repository').strip() == b'false',
+            '目标引用为空或历史不完整',
+        )
+        target = commit(args.target)
+        bases = git('merge-base', '--all', target, head).decode().split()
+        require(len(bases) == 1, '需要唯一共同基线')
+        base = bases[0]
+    elif args.worktree:
+        base = head
+    return dict(
+        head=head,
+        target=target,
+        base=base,
+        paths=args.path,
+        mode='snapshot' if args.snapshot else 'worktree' if args.worktree else 'target',
+    )
+
+
+def tree(ref, selected):
+    result = {}
+    for row in paths(git('ls-tree', '-rz', ref, '--', *selected)):
+        meta, name = row.split('\t', 1)
+        mode, _, oid = meta.split()
+        result[name] = mode, oid
+    return result
+
+
+def blobs(ids):
+    if not ids:
+        return {}
+    raw = subprocess.run(
+        [env.GIT, '--no-replace-objects', 'cat-file', '--batch'],
+        input=('\n'.join(sorted(ids)) + '\n').encode(),
+        env=env.ENV,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    ).stdout
+    result = {}
+    pos = 0
+    for oid in sorted(ids):
+        end = raw.index(b'\n', pos)
+        actual, kind, size = raw[pos:end].decode().split()
+        require(actual == oid and kind == 'blob', '无法核对 Git 对象')
+        pos = end + 1
+        result[oid] = raw[pos : pos + int(size)]
+        pos += int(size) + 1
+    return result
+
+
+def working_file(name):
+    path = Path(name)
+    for parent in reversed(path.parents):
+        if parent != Path('.') and (parent.is_symlink() or (parent / '.git').exists()):
+            raise OSError('unsafe path')
+    try:
+        mode = path.lstat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if stat.S_ISDIR(mode):
+        return None
+    if not stat.S_ISREG(mode):
+        raise OSError('not regular')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as src:
+        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+            raise OSError('not regular')
+        return src.read()
+
+
+def workspace(selected, left, gaps, algo):
+    names = set(left)
+    for row in paths(git('ls-files', '-t', '--stage', '-z', '--', *selected)):
+        meta, name = row.split('\t', 1)
+        tag, mode, _, stage = meta.split()
+        require(tag != 'S' and stage == '0', '索引条目无法可靠读取')
+        if mode == '160000':
+            gaps.add((name, '子模块未扫描'))
+        names.add(name)
+    names.update(paths(git('ls-files', '--others', '--exclude-standard', '-z', '--', *selected)))
+    return read_files(names, left, gaps, algo)
+
+
+def read_files(names, left, gaps, algo):
+    result, contents = {}, {}
+    for name in sorted(names):
+        if name.endswith('/'):
+            gaps.add((name, '嵌套仓库未扫描'))
+            continue
+        try:
+            data = working_file(name)
+        except OSError:
+            gaps.add((name, '无法读取普通文件或路径含链接'))
+            continue
+        if data is not None:
+            h = hashlib.new(algo, b'blob %d\0' % len(data))
+            h.update(data)
+            oid = h.hexdigest()
+            result[name] = ('100644', oid)
+            if name.endswith(('.py', '.java')) and oid != left.get(name, ('', None))[1]:
+                contents[oid] = data
+    return result, contents
+
+
+def select_paths(args):
+    for value in args.path:
+        path = Path(value)
+        require(
+            value and not path.is_absolute() and '..' not in path.parts and '.git' not in path.parts,
+            '请使用仓库内字面相对路径',
+        )
+        if args.worktree:
+            for parent in [*reversed(path.parents), path]:
+                require(not parent.is_symlink(), '路径含链接')
+                require(parent == Path('.') or not (parent / '.git').exists(), '路径包含嵌套仓库')
+    args.path = sorted({str(Path(p)) for p in args.path} - {'.'}) if '.' not in args.path else []
+
+
+def candidates(meta, left, right, gaps):
+    names = left.keys() | right.keys()
+    if meta['mode'] == 'target':
+        names = set(
+            paths(
+                git(
+                    'diff',
+                    '--no-ext-diff',
+                    '--no-textconv',
+                    '--no-renames',
+                    '--name-only',
+                    '-z',
+                    meta['base'],
+                    meta['head'],
+                    '--',
+                    *meta['paths'],
+                )
+            )
+        )
+    changes = {}
+    for name in sorted(names):
+        modes = [side[name][0] for side in (left, right) if name in side]
+        if any(mode not in ('100644', '100755') for mode in modes):
+            gaps.add((name, '链接或子模块未扫描'))
+            continue
+        pair = tuple(side.get(name, ('', None))[1] for side in (left, right))
+        if pair[0] != pair[1]:
+            changes[name] = pair
+    for path, _ in gaps:
+        changes.pop(path, None)
+    return changes
+
+
+def load_pairs(changes, contents, gaps):
+    sources = {n: pair for n, pair in changes.items() if n.endswith(('.py', '.java'))}
+    needed = {oid for pair in sources.values() for oid in pair if oid}
+    contents.update(blobs(needed - contents.keys()))
+    result = {}
+    for name, ids in sources.items():
+        pair = tuple(contents.get(oid) for oid in ids)
+        if any(b'\0' in data for data in pair if data is not None):
+            gaps.add((name, '二进制内容未测量'))
+        else:
+            result[name] = pair
+    return result
+
+
+def collect(meta):
+    selected = meta['paths']
+    gaps = set()
+    left = tree(meta['base'], selected) if meta['base'] else {}
+    work = meta['mode'] == 'worktree'
+    if work:
+        algo = 'sha1' if len(meta['head']) == 40 else 'sha256'
+        right, contents = workspace(selected, left, gaps, algo)
+    else:
+        right, contents = tree(meta['head'], selected), {}
+    changes = candidates(meta, left, right, gaps)
+    pairs = load_pairs(changes, contents, gaps)
+    empty = (
+        '路径无匹配，请核对目录'
+        if selected and not (left or right)
+        else '没有适用的 Python 或 Java 源码'
+        if changes or meta['mode'] == 'snapshot'
+        else '所选路径无净变化'
+        if selected
+        else '无净变化'
+    )
+    return pairs, gaps, digest(changes) if work else meta['head'], empty

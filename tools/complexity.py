@@ -1,0 +1,309 @@
+"""Personal, read-only Python and Java quality checks."""
+
+import argparse
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import unicodedata
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from review_scope import commit, digest, require
+from complexity_scope import collect, validate
+from complexity_scan import scan
+from complexity_result import classify, finding, LIMITS, DIAGNOSTICS
+
+MODE = {'snapshot': '存量', 'worktree': '工作区', 'target': '分支'}
+LABELS = {
+    'gap': '覆盖缺口',
+    'alert': '提醒',
+    'review': '待核实',
+    'observe': '观察',
+    'existing': '存量',
+    'improved': '改善',
+    'deleted': '删除',
+    'normal': '常规',
+}
+
+
+def options():
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--snapshot', action='store_true', help='检查 HEAD 全量')
+    mode.add_argument('--target', help='比较本地目标共同基线与 HEAD')
+    mode.add_argument('--worktree', action='store_true', help='比较 HEAD 与实际工作区')
+    p.add_argument('--path', action='append', default=[], help='仓库相对路径，可重复')
+    for tool in ('lizard', 'ruff', 'pmd'):
+        p.add_argument('--' + tool, help='仓库外可信可执行文件绝对路径')
+    p.add_argument('--duplicates', action='store_true', help='仅存量，使用 PMD CPD')
+    p.add_argument('--python-version', default='py311')
+    p.add_argument('--java-version', default='17')
+    p.add_argument('--rule', choices=[*LIMITS, *DIAGNOSTICS, 'CPD', 'GAP'])
+    p.add_argument('--result', help='续页或详情对应的结果标识')
+    view = p.add_mutually_exclusive_group()
+    view.add_argument('--json', action='store_true')
+    view.add_argument('--summary', action='store_true')
+    view.add_argument('--detail')
+    view.add_argument('--top', type=int)
+    p.add_argument('--offset', type=int)
+    p.add_argument('--limit', type=int)
+    args = p.parse_args()
+    require(not args.duplicates or args.snapshot, '--duplicates 仅限 --snapshot')
+    require(
+        re.fullmatch('py3[0-9]{1,2}', args.python_version)
+        and re.fullmatch('[0-9]{1,2}', args.java_version),
+        '请使用 py311、17 等语言版本',
+    )
+    check_view(args)
+    return args
+
+
+def check_view(args):
+    paging = args.offset is not None or args.limit is not None
+    require(
+        not paging or not (args.json or args.summary or args.detail is not None or args.top is not None),
+        '分页参数与输出模式冲突',
+    )
+    require(
+        not args.rule or not (args.json or args.detail is not None), '规则筛选不能与完整 JSON 或详情组合'
+    )
+    require(
+        args.detail != ''
+        and all(n is None or n > 0 for n in [args.top, args.limit])
+        and (args.offset or 0) >= 0,
+        '请核对 ID、偏移和条数',
+    )
+    require(not (args.detail or args.offset) or args.result, '续页或详情需要 --result')
+
+
+def priority(row):
+    kind, rule = row['kind'], row['rule']
+    if kind == 'gap':
+        return 0
+    if kind in ('existing', 'improved', 'deleted', 'normal'):
+        return 5
+    if rule in DIAGNOSTICS:
+        return 1
+    if kind == 'review':
+        return 3
+    return 2 if rule == 'CC' else 4
+
+
+def report(args):
+    meta = validate(args)
+    pairs, gaps, candidate, empty = collect(meta)
+    initial_gaps = gaps.copy()
+    records, groups, versions = scan(args, pairs, gaps)
+    if args.worktree:
+        _, second, actual, _ = collect(meta)
+        if candidate != actual or second != initial_gaps or commit('HEAD') != meta['head']:
+            gaps.add(('', '工作区读取期间变化，需重新扫描'))
+        gaps.update(second)
+    functions, items = classify(args, pairs, records, gaps)
+    for tokens, members in groups:
+        items.append(
+            finding('observe', 'CPD', *members[0], '核实同步修改风险', tokens=tokens, members=members)
+        )
+    items.extend(finding('gap', 'GAP', path, 0, error) for path, error in gaps)
+    items.sort(
+        key=lambda r: (
+            priority(r),
+            -r['after'] if args.snapshot and r['rule'] == 'CC' else 0,
+            r['path'],
+            r['line'],
+            r.get('name', ''),
+            r['rule'],
+            digest(r),
+        )
+    )
+    for i, row in enumerate(items, 1):
+        row['id'] = 'Q%03d' % i
+    stats = statistics(pairs, functions, items)
+    data = dict(
+        **meta,
+        candidate=candidate,
+        versions=versions,
+        thresholds=LIMITS,
+        rules=list(DIAGNOSTICS),
+        python_version=args.python_version,
+        java_version=args.java_version,
+        duplicates=args.duplicates,
+        duplicate_groups=duplicate_count(args, groups, gaps),
+        counts=dict(Counter(r['kind'] for r in items)),
+        statistics=stats,
+        functions=functions,
+        items=items,
+        empty=None if pairs or gaps else empty,
+    )
+    data['result'] = digest([os.getcwd(), data])[:24]
+    return data
+
+
+def duplicate_count(args, groups, gaps):
+    if not args.duplicates or any(msg.startswith('pmd ') or ' cpd ' in msg for _, msg in gaps):
+        return None
+    return len(groups)
+
+
+def statistics(pairs, functions, items):
+    stats = {}
+    for ext, lang in [('.py', 'python'), ('.java', 'java')]:
+        names = {n for n in pairs if n.endswith(ext)}
+        if not names:
+            continue
+        current = [f['after'] for f in functions if f['path'] in names and f['after']]
+        stats[lang] = dict(
+            files=len(names),
+            functions=len(current),
+            measured_files=len({f['path'] for f in functions if f['path'] in names}),
+            distribution=[
+                sum(f['CC'] <= 10 for f in current),
+                sum(10 < f['CC'] <= 20 for f in current),
+                sum(f['CC'] > 20 for f in current),
+            ],
+            exceeded={k: sum(f[k] > limit for f in current) for k, limit in LIMITS.items()},
+            diagnostics=dict(
+                Counter(
+                    r['rule']
+                    for r in items
+                    if r['path'] in names and r['rule'] in DIAGNOSTICS and r['kind'] != 'deleted'
+                )
+            ),
+        )
+    return stats
+
+
+def short(text, size):
+    text = ''.join(
+        '\\u%04x' % ord(c) if unicodedata.category(c)[0] == 'C' or c in '\u2028\u2029' else c
+        for c in str(text)
+    )
+    return text if len(text) <= size else text[: size - 1] + '…'
+
+
+def describe(item, detail=False):
+    value = ''
+    if 'after' in item:
+        value = '{}→{}'.format(*['–' if item[k] is None else item[k] for k in ('before', 'after')])
+    if 'tokens' in item:
+        value = str(item['tokens']) + ' tokens'
+    loc = location(item, detail)
+    name = short(item.get('name', ''), 300 if detail else 30)
+    row = ' '.join(
+        filter(None, [item['id'], LABELS[item['kind']], item['rule'], value, loc, name, item['reason']])
+    )
+    if detail:
+        if 'members' in item:
+            row += ' ' + ', '.join(f'{path}:{line}' for path, line in item['members'])
+        if item['rule'] in DIAGNOSTICS:
+            row += '，请核实触发条件和异常路径'
+    return short(row, 1900 if detail else 200)
+
+
+def location(item, detail):
+    loc = short(item['path'], 700 if detail else 60)
+    if not detail and loc.endswith('…'):
+        loc = loc[:24] + '…' + short(item['path'][-35:], 35)
+    if item['line']:
+        loc += ':' + str(item['line'])
+    if item.get('column'):
+        loc += ':' + str(item['column'])
+    return loc
+
+
+def render(args, data):
+    rid = data['result']
+    require(args.result is None or args.result == rid, '结果已变化，请重新获取摘要')
+    if args.json:
+        return json.dumps(data, ensure_ascii=True, sort_keys=True)
+    items = data['items']
+    if args.detail:
+        item = next((r for r in items if r['id'] == args.detail), None)
+        require(item, '未知发现 ID，请刷新摘要')
+        return describe(item, True)
+    return listing(args, data)
+
+
+def header_lines(args, data):
+    rid = data['result']
+    counts = Counter(data['counts'])
+    header = [
+        MODE[data['mode']],
+        short(','.join(data['paths']) or '全仓', 100),
+        data['head'][:10],
+        rid,
+        'CC 阈值 10',
+    ]
+    if args.target:
+        header.append('基线 ' + data['base'][:10])
+    if data['empty']:
+        header.append(data['empty'])
+    for lang, stat in data['statistics'].items():
+        header.append(f'{lang} {stat["files"]} 文件 {stat["functions"]} 函数')
+        if args.snapshot:
+            header.append('CC ≤10/11–20/>20 ' + '/'.join(map(str, stat['distribution'])))
+            header.append('超限 ' + ' '.join(f'{k} {v}' for k, v in stat['exceeded'].items()))
+            header.append(
+                '含测量文件 '
+                + str(stat['measured_files'])
+                + ' · 诊断 '
+                + str(sum(stat['diagnostics'].values()))
+            )
+    if args.snapshot:
+        header.append(
+            '重复组 ' + str(data['duplicate_groups'])
+            if data['duplicate_groups'] is not None
+            else '重复检测未完成'
+            if args.duplicates
+            else '重复检测未启用'
+        )
+    header.extend(
+        LABELS[k] + ' ' + str(counts[k]) for k in LABELS if counts[k] or k in ('gap', 'review', 'alert')
+    )
+    if any(counts[k] for k in ('review', 'deleted', 'improved')) or any(
+        r['rule'] == 'CC' and (r.get('after') or 0) > 10 for r in data['items']
+    ):
+        header.append('请复核重构前后职责与行为')
+    return header
+
+
+def listing(args, data):
+    rid = data['result']
+    items = data['items']
+    header = header_lines(args, data)
+    rows = [r for r in items if r['rule'] == args.rule] if args.rule else items
+    offset = args.offset or 0
+    limit = args.top or args.limit or 5
+    page = rows[offset : offset + limit]
+    if args.limit is None and args.top is None:
+        # Reserve room for the counters, continuation parameters and final newline.
+        available = 2000 - len(' · '.join(header)) - 200
+        page = page[: max(0, available // 201)]
+    header.append(f'全局 {len(items)} · 匹配 {len(rows)} · 返回 {len(page)}')
+    result = [' · '.join(header)] + [describe(r) for r in page]
+    end = offset + len(page)
+    if end < len(rows):
+        rule = ' --rule ' + args.rule if args.rule else ''
+        result.append(f'剩余 {len(rows) - end} · --result {rid}{rule} --offset {end} --limit {limit}')
+    return '\n'.join(result)
+
+
+def main():
+    args = options()
+    data = report(args)
+    print(render(args, data))
+    return int(bool(data['counts'].get('gap')))
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError:
+        print('Git 范围不可用，请核对仓库、引用与共同基线')
+        sys.exit(2)
+    except (ValueError, OSError) as error:
+        print(short(error, 200))
+        sys.exit(2)

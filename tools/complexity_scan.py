@@ -1,5 +1,6 @@
 """Offline adapters. Only staged source copies and trusted tools enter the subprocess."""
 
+from contextlib import contextmanager
 import csv
 import hashlib
 import io
@@ -215,17 +216,23 @@ def stage_sources(folder, names, pairs, side, results):
     return records
 
 
-def scan(args, pairs, gaps):
-    results, groups = {}, []
-    batches, needed = inputs(args, pairs)
-    if not batches:
-        return {}, [], {}
+@contextmanager
+def isolated_directory():
     # gettempdir() writes a probe before returning. Validate before any write.
     tmpbase = Path(os.environ.get('TMPDIR') or '/tmp').resolve()
     require(not tmpbase.is_relative_to(Path.cwd()), '临时目录必须在仓库外')
     with tempfile.TemporaryDirectory(prefix='deliverykit-quality-', dir=str(tmpbase)) as tmp:
         cwd = Path(tmp).resolve()
         require(Path.cwd() not in cwd.parents, '临时目录必须在仓库外')
+        yield cwd
+
+
+def scan(args, pairs, gaps):
+    results, groups = {}, []
+    batches, needed = inputs(args, pairs)
+    if not batches:
+        return {}, [], {}
+    with isolated_directory() as cwd:
         tools, versions_used = versions(args, needed, cwd, gaps)
         (cwd / 'rules.xml').write_text(RULES, encoding='utf8')
         for (side, lang), names in batches.items():

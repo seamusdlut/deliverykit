@@ -75,9 +75,12 @@ def restrictions(filename):
 
 
 def apply_settings(args):
-    prefs = {} if args.no_personal else env.SETTINGS.get('complexity', {})
+    prefs = {} if args.no_personal else env.config().get('complexity', {})
+    args.auto = prefs.get('auto', False)
     repo = restrictions(args.config) if args.config is not None else {}
     args.restrictions = repo.get('paths', [])
+    args.cc_source = ('本次' if args.max_cc is not None else '仓库配置' if 'maxCC' in repo
+                      else '本机' if 'maxCC' in prefs else '内置')
     if args.max_cc is None:
         args.max_cc = repo.get('maxCC', prefs.get('maxCC', 10))
     threshold(args.max_cc)

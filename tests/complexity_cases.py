@@ -1,6 +1,7 @@
-"""Offline B2/B3 fixtures. Tools return synthetic observations, never parse project code."""
+"""Offline B2–B4 fixtures. Tools return synthetic observations, never parse project code."""
 
 import json
+import re
 import shutil
 import os
 from pathlib import Path
@@ -107,10 +108,10 @@ class ComplexityChecks(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
 
-    def cli(self, *args, status=0):
+    def cli(self, *args, status=0, stdin=None):
         command = [*args, *self.tools] if args[0] in ('configure', 'decision') else [*self.tools, *args]
         proc = subprocess.run(
-            [sys.executable, '-IB', self.script, *command], cwd=self.repo, capture_output=True, text=True,
+            [sys.executable, '-IB', self.script, *command], cwd=self.repo, capture_output=True, text=True, input=stdin,
             env=dict(os.environ, HOME=str(self.root))
         )
         self.assertEqual(proc.returncode, status, proc.stderr + proc.stdout[:500])
@@ -545,3 +546,102 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.tool.write_text(self.tool.read_text().replace("    print('1.2.3')", "    "+move+"\n    print('1.2.3')"))
         self.decide(data, '--snapshot', status=2)
         self.assertFalse((self.root / '.deliverykit').exists())
+
+    def count_tools(self):
+        self.tool.write_text(self.tool.read_text().replace('args=sys.argv[1:]', """
+with Path(__file__).with_name('calls').open('a') as log:
+    print(sys.argv[1], file=log)
+args=sys.argv[1:]"""))
+        return self.root / 'calls'
+
+    def test_interactive(self):
+        calls = self.count_tools()
+        self.write('many.py', ''.join(function('f' + str(i), 11 + i) for i in range(2000)))
+        self.commit()
+        queries = ['--offset %d --limit 5' % i for i in range(5, 2000, 5)]
+        queries[20:20] = ['--detail Q002', '--path /', '--json', 'decision set', '--ruff /',
+                          '--result old --offset 5', '--help', '--limit 0']
+        text = self.cli('--snapshot', '--interactive', stdin='\n'.join(queries))
+        self.assertEqual(text.count('返回 5'), 400)
+        self.assertEqual(text.count('只接受筛选'), 5)
+        self.assertIn('结果已变化', text)
+        self.assertEqual(text.count('Q002 '), 2)
+        self.assertEqual(calls.read_text().count('--csv'), 1)
+        self.assertEqual(len(calls.read_text().splitlines()), 4)
+        self.cli('--snapshot', '--interactive', '--json', status=2)
+
+    def test_resume(self):
+        self.write('f.py', ''.join(function('f%d'%i, 20) for i in range(13)))
+        first = self.cli('--worktree', '--interactive', '--show-all',
+                         stdin='--show-all --offset 5\nexit\n--detail Q013')
+        self.assertNotIn('Q013', first)
+        rid = re.search(r'--result (\w+)', first)[1]
+        resume = ['--worktree', '--result', rid, '--offset', '10', '--show-all']
+        last = self.cli(*resume)
+        self.assertIn('返回 3', last)
+        self.assertEqual(re.findall(r'^Q\d+', first+last, re.M), ['Q%03d'%i for i in range(1,14)])
+        self.write('f.py', function('f', 14))
+        self.cli(*resume, status=2)
+        self.cli('decision', 'set', 'Q001', '--worktree', '--result', rid, '--state', 'accepted',
+                 '--reason', '过期', '--write', status=2)
+
+    def test_after_edit(self):
+        calls = self.count_tools()
+        self.write('x.py', function('f', 19)+'print(defined)\n')
+        self.write('Y.java', 'int foo() {} // #17,1,0\n')
+        self.write('other.py', function('other', 40))
+        self.cli('configure', '--max-cc', '15', '--write')
+        self.assertIn('15 本机', self.cli('--settings'))
+        args = ['--worktree', '--path', 'x.py', '--path', 'Y.java', '--after-edit']
+        self.assertIn('未扫描', self.cli(*args, 'auto'))
+        self.assertFalse(calls.exists())
+        data = self.data(*args, 'once')
+        self.assertEqual(set(data['versions']), {'pmd', 'lizard', 'ruff'})
+        self.assertEqual(data['thresholds']['CC'], 15)
+        self.assertEqual({r['path'] for r in data['items']}, {'x.py', 'Y.java'})
+        self.assertEqual({r['kind'] for r in data['items']}, {'review'})
+        before = calls.read_bytes()
+        self.assertIn('未扫描', self.cli(*args, 'auto'))
+        self.assertEqual(before, calls.read_bytes())
+        self.assertIn('print(defined)', (self.repo/'x.py').read_text())
+        self.cli('configure', '--auto', 'on', '--write')
+        self.assertIn('ruff 1.2.3', self.cli('--settings', '--probe'))
+        self.write('x.py', function('f', 19)+'defined = 1\nprint(defined)\n')
+        self.write('z.py', function('z', 22))
+        fixed = self.data(*args, 'auto', '--path', 'z.py')
+        self.assertNotIn('F821', str(fixed['items']))
+        self.assertEqual(fixed['statistics']['python']['files'], 2)
+        self.write('.gitignore', 'z.py\n')
+        self.assertIn('被忽略', self.cli(*args, 'auto', '--path', 'z.py', status=1))
+        self.cli(*args, 'once', '--path', '.', status=2)
+        self.cli('--worktree', '--after-edit', 'auto', status=2)
+
+    def test_dirty_start(self):
+        self.write('x.py', function('f', 15))
+        self.commit()
+        self.write('x.py', function('f', 8))
+        code = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from complexity import options, report, render
+from complexity_edit import capture
+from pathlib import Path
+args = options(sys.argv[2:])
+start = capture(args)
+for cc in (12, 15):
+    Path('x.py').write_text('def f(): return 1 #%d,1,0\\n' % cc)
+    work = report(args)[0]
+    edit = report(args, start)[0]
+    print(render(args, edit))
+    if cc == 15:
+        assert work['empty']
+    else:
+        assert work['items'][0]['before'] == 15
+print(render(args, report(args, {})[0]))
+"""
+        result = subprocess.check_output(
+            [sys.executable, '-IB', '-c', code, self.script.parent, *self.tools, '--worktree',
+             '--path', 'x.py', '--after-edit', 'once'], cwd=self.repo, text=True,
+            env=dict(os.environ, HOME=str(self.root)))
+        for value in ('8→12', '8→15', '本次归因未核实'):
+            self.assertIn(value, result)

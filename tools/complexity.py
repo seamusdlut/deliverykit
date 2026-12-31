@@ -14,11 +14,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_scope import commit, digest, git, require
 from complexity_scope import collect, validate, select_paths
 import complexity_decisions as decisions
+from complexity_edit import compare_start, ignored, written_paths
 from complexity_settings import apply_settings, configure, TOOLS
-from complexity_scan import scan
+from complexity_scan import scan, isolated_directory, versions
 from complexity_result import classify, finding, LIMITS, DIAGNOSTICS
 
-MODE = {'snapshot': '存量', 'worktree': '工作区', 'target': '分支'}
+MODE = {'edit': '编辑前后（已有改动）', 'snapshot': '存量', 'worktree': '工作区', 'target': '分支'}
 LABELS = {
     'gap': '覆盖缺口',
     'alert': '提醒',
@@ -31,11 +32,12 @@ LABELS = {
 }
 
 
-def options():
-    if sys.argv[1:2] == ['configure']:
-        configure(sys.argv[2:])
+def options(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['configure']:
+        configure(argv[1:])
         sys.exit(0)
-    decision = sys.argv[1:2] == ['decision']
+    decision = argv[:1] == ['decision']
     p = argparse.ArgumentParser(
         description='本地 Python / Java 质量自查',
         epilog='个人设置见 configure --help，记录管理见 decision --help。',
@@ -59,24 +61,22 @@ def options():
     p.add_argument('--config', help='仓库外个人 JSON')
     p.add_argument('--ignore-decisions', action='store_true')
     p.add_argument('--no-personal', action='store_true', help='不读个人扫描偏好和处置')
-    p.add_argument('--show-all', action='store_true', help='列表包含静默项')
     for tool in TOOLS:
         p.add_argument('--' + tool, help='仓库外可信可执行文件绝对路径')
     p.add_argument('--duplicates', action='store_true', help='仅存量，使用 PMD CPD')
     p.add_argument('--python-version', default='py311')
     p.add_argument('--java-version', default='17')
-    p.add_argument('--rule', choices=[*LIMITS, *DIAGNOSTICS, 'CPD', 'GAP'])
-    p.add_argument('--result', help='续页或详情对应的结果标识')
-    view = p.add_mutually_exclusive_group()
-    view.add_argument('--json', action='store_true')
-    view.add_argument('--summary', action='store_true')
-    view.add_argument('--detail')
-    view.add_argument('--top', type=int)
-    p.add_argument('--offset', type=int)
-    p.add_argument('--limit', type=int)
-    args = p.parse_args(sys.argv[2:] if decision else None)
+    if not decision:
+        mode.add_argument('--settings', action='store_true', help='查看生效设置，不读取源码')
+        p.add_argument('--probe', action='store_true', help='查看设置时执行已配置工具的版本命令')
+        p.add_argument('--interactive', action='store_true', help='保留一次测量，逐行查询，exit 结束')
+        p.add_argument('--after-edit', choices=['auto', 'once'], help='生成后按偏好或单次请求检查写入文件')
+    add_queries(p)
+    args = p.parse_args(argv[1:] if decision else argv)
     if decision:
         check_action(args)
+    else:
+        check_scan(args)
     require(not (args.no_personal and args.config is not None), '--no-personal 与 --config 冲突')
     args.ignore_decisions |= args.no_personal
     apply_settings(args)
@@ -88,6 +88,34 @@ def options():
     )
     check_view(args)
     return args
+
+
+def check_scan(args):
+    require(not args.probe or args.settings, '--probe 需要 --settings')
+    require(not args.after_edit or (args.worktree and args.path), '--after-edit 需要 --worktree 和 --path')
+    args.written = [str(Path(p)) for p in args.path]
+    if args.settings or args.interactive:
+        require(not (args.json or args.detail is not None or args.top is not None
+                     or args.limit is not None or args.offset is not None), '请先请求摘要')
+    if args.settings:
+        require(not (args.interactive or args.rule or args.result or args.show_all or args.summary),
+                '--settings 不接受查询参数')
+
+
+def add_queries(p, interactive=False):
+    p.add_argument('--show-all', action='store_true', help='列表包含静默项')
+    p.add_argument('--rule', choices=[*LIMITS, *DIAGNOSTICS, 'CPD', 'GAP'])
+    p.add_argument('--result', help='续页或详情对应的结果标识')
+    view = p.add_mutually_exclusive_group()
+    if not interactive:
+        view.add_argument('--json', action='store_true')
+    else:
+        p.set_defaults(json=False)
+    view.add_argument('--summary', action='store_true')
+    view.add_argument('--detail')
+    view.add_argument('--top', type=int)
+    p.add_argument('--offset', type=int)
+    p.add_argument('--limit', type=int)
 
 
 def check_action(args):
@@ -143,16 +171,34 @@ def priority(row):
     return 2 if rule == 'CC' else 4
 
 
-def report(args):
+def report(args, start=None):
+    generated = getattr(args, 'after_edit', None)
+    require(not generated or generated == 'once' or args.auto, '未启用生成后检查')
     meta = validate(args)
+    if generated:
+        written_paths(args, meta)
     pairs, gaps, candidate, empty = collect(meta)
     initial_gaps = gaps.copy()
+    work = meta.copy()
+    excluded = ignored(meta) if generated else []
+    gaps.update((p, '被忽略，未扫描') for p in excluded)
+    if start is not None:
+        require(generated, '编辑起点仅限生成后检查')
+        pairs = compare_start(meta, pairs, gaps, start)
+        empty = '已有改动文件无本次变化'
+        args = argparse.Namespace(**vars(args))
+        args.ignore_decisions = True
     records, groups, versions = scan(args, pairs, gaps)
     if args.worktree:
-        _, second, actual, _ = collect(meta)
-        if candidate != actual or second != initial_gaps or commit('HEAD') != meta['head']:
+        _, second, actual, _ = collect(work)
+        if (candidate != actual or second != initial_gaps or commit('HEAD') != meta['head']
+                or (generated and excluded != ignored(work))):
             gaps.add(('', '工作区读取期间变化，需重新扫描'))
         gaps.update(second)
+    return build_report(args, meta, pairs, gaps, candidate, empty, records, groups, versions)
+
+
+def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, versions):
     functions, items = classify(args, pairs, records, gaps)
     for tokens, members in groups:
         items.append(
@@ -362,6 +408,43 @@ def listing(args, data):
     return '\n'.join(result)
 
 
+class QueryParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError('只接受筛选、分页和详情参数，请核对输入')
+
+
+def interactive(args, data):
+    parser = QueryParser(add_help=False, allow_abbrev=False)
+    add_queries(parser, interactive=True)
+    parser.set_defaults(result=data['result'], snapshot=args.snapshot, target=args.target,
+                        max_cc=args.max_cc, duplicates=args.duplicates)
+    for line in sys.stdin:
+        if line.strip() in ('exit', 'quit'):
+            break
+        try:
+            query = parser.parse_args(line.split())
+            check_view(query)
+            print(render(query, data), flush=True)
+        except ValueError as error:
+            print(short(error, 200), flush=True)
+
+
+def settings(args):
+    validate(args)
+    print('自动检查', '开' if args.auto else '关', '· 范围', short(','.join(args.path) or '全仓', 500))
+    print('CC', short(args.max_cc, 32), args.cc_source, '· NLOC', LIMITS['NLOC'], '· PARAM', LIMITS['PARAM'],
+          '·', args.python_version, args.java_version, *DIAGNOSTICS)
+    configured = [name for name in TOOLS if getattr(args, name)]
+    detected, gaps = {}, set()
+    if args.probe and configured:
+        with isolated_directory() as cwd:
+            _, detected = versions(args, configured, cwd, gaps)
+    for name in TOOLS:
+        status = '未配置' if name not in configured else '不可用' if args.probe else '已配置，未探测'
+        print(name, detected.get(name, status))
+    return int(bool(gaps))
+
+
 def main():
     args = options()
     if args.action == 'list':
@@ -371,6 +454,12 @@ def main():
     if args.action == 'revoke':
         decisions.change(args, decisions.read(decisions.storage()))
         return 0
+    if not args.action:
+        if args.settings:
+            return settings(args)
+        if args.after_edit == 'auto' and not args.auto:
+            print('自动检查关闭，未扫描')
+            return 0
     data, original = report(args)
     if args.action:
         require(args.result == data['result'], '结果已变化，请重新获取摘要')
@@ -379,7 +468,9 @@ def main():
                 and decisions.scope(data, args) == data['scope'], '引用已变化，请重新扫描')
         decisions.change(args, original, data)
         return 0
-    print(render(args, data))
+    print(render(args, data), flush=True)
+    if args.interactive:
+        interactive(args, data)
     return int(bool(data['counts'].get('gap')) or data['decisions'] == 'incomplete')
 
 

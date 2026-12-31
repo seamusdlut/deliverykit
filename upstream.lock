@@ -164,6 +164,16 @@
       },
       "sha256": "4e2c21fbdfcdec160e3249bc433e7bf6d500f9269449bec14dcd8161bb16a563"
     },
+    "no-comments": {
+      "source": "pstack",
+      "path": "skills/no-comments/SKILL.md",
+      "selector": {
+        "version": 1,
+        "start": "Constraint comments say",
+        "end": " Wait for interactive approval."
+      },
+      "sha256": "040eaa5e8d52decaeda20c8613466b8cff7e92839234287d8e0606e956620cad"
+    },
     "technical-writing": {
       "source": "pstack",
       "path": "skills/technical-writing/SKILL.md",

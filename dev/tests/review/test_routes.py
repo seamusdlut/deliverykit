@@ -128,3 +128,39 @@ class ReviewRoutesTests(KitCase):
             self.assertIn(case,review)
         self.assertIn('推荐实现',(books/'design.md').read_text())
         self.assertIn('独立于实现的依据',(MODE/'documentation.md').read_text())
+
+    def test_decision_sources(self):
+        for name in ('SKILL', 'worker', 'documentation', 'playbooks/design',
+                     'playbooks/review-deviation', 'playbooks/investigate'):
+            with self.subTest(name=name):
+                self.assertIn('decision-provenance.md)', (MODE/(name+'.md')).read_text())
+        rules = (MODE/'decision-provenance.md').read_text()
+        for term in ('按建议处理', '采纳范围', '实施细节', '同源', '注解', '测试断言',
+                     'AI 总结', '独立证据', '未证'):
+            self.assertIn(term, rules)
+
+    def test_document_completion(self):
+        rules = (MODE/'documentation.md').read_text()
+        for term in ('主要维护位置', '已同步', '无需修改', '待同步', '冲突', '未证'):
+            self.assertIn(term, rules)
+        for name in ('implement', 'review-code', 'delivery'):
+            self.assertIn('documentation.md#同步核对)', (MODE/'playbooks'/(name+'.md')).read_text())
+        gate = (MODE/'gates.md').read_text().split('- G2 ')[1].split('- G3 ')[0]
+        self.assertIn('documentation.md#同步核对)', gate)
+
+    def test_comment_policy(self):
+        policy = (MODE/'playbooks/implement.md').read_text()
+        for term in ('默认不新增', '许可证', '工具指令', '装饰器', '存疑', '不扩大'):
+            self.assertIn(term, policy)
+        self.assertIn(('方法','no-comments'), reading_references(policy,reference_names()))
+        self.assertIn('注释必要性', (MODE/'playbooks/review-code.md').read_text())
+
+    def test_document_gate_distinguishes_plan_checkpoint_from_delivery(self):
+        gate = (MODE/'gates.md').read_text().split('- G2 ')[1].split('- G3 ')[0]
+        self.assertIn('本检查点到期', gate)
+        self.assertNotIn('缺本批必需文档', gate)
+        sync = (MODE/'documentation.md').read_text().split('## 同步核对')[1]
+        self.assertIn('方案检查点', sync)
+        self.assertIn('随本次行为变化生效', sync)
+        self.assertIn('本批必需文档未同步', sync)
+        self.assertIn('不能判实施完成、审核通过或交付', sync)

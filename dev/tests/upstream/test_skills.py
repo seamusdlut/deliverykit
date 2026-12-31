@@ -10,7 +10,7 @@ class UpstreamSkillsTests(KitCase):
     def test_05_methods(self):
         data = u.load(LOCK)
         u.verify(data)
-        self.assertEqual(len(data['methods']),36)
+        self.assertEqual(len(data['methods']),37)
         for name,item in data['methods'].items():
             repo = item['source']
             ref = data['sources'][repo]['commit']
@@ -81,6 +81,7 @@ class UpstreamSkillsTests(KitCase):
         cases = [
             ('delivery-scope','multi-phase-plan','pstack','one change with its own evidence','perf boxes'),
             ('delivery-scope','task-reviewer','superpowers','Global constraints','Diff Under Review'),
+            ('implement','no-comments','pstack','runtime, test, or CI lint','delete'),
             ('design','grilling','mattpocock-skills','**design tree**','Ask the whole frontier'),
             ('design','plan-scope','superpowers','## Task Right-Sizing','## Step Granularity'),
             ('design','writing-plans','superpowers','## Self-Review','fix them inline'),

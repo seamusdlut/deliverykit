@@ -86,9 +86,9 @@ python3 -I -B tools/bootstrap.py doctor --host qoder
 
 从旧版升级时，在原安装目录运行 `python3 -I -B tools/bootstrap.py install --offline`（专用目录加 `--host qoder`）。安装器只清理指向本仓库旧路径的失效链接，保留 pstack 和其他来源的同名入口。重新打开会话后使用新名称。
 
-以下清单按 [pstack 锁定提交 `8b6f0a1f`](https://github.com/backnotprop/pstack/tree/8b6f0a1f7f2bb11009816b76701f03ed5ebb56c7/skills) 的 36 个非原则入口和 24 个原则入口整理。DeliveryKit 内部按需读取 18 段 pstack 方法和 24 条原则，无需注册对应入口。更新 [upstream.lock](../../upstream.lock) 时，按新提交中的 `skills/*/SKILL.md` 复核清单与依赖。
+以下清单按 [pstack 锁定提交 `8b6f0a1f`](https://github.com/backnotprop/pstack/tree/8b6f0a1f7f2bb11009816b76701f03ed5ebb56c7/skills) 的 36 个非原则入口和 24 个原则入口整理。DeliveryKit 内部按需读取 19 段 pstack 方法和 24 条原则，无需注册对应入口。更新 [upstream.lock](../../upstream.lock) 时，按新提交中的 `skills/*/SKILL.md` 复核清单与依赖。
 
-**怎么看融合标记**　36 个非原则入口中，有 12 个已融入 DeliveryKit。表中的“交付”指 `delivery-mode`，“复盘”指 `automate-delivery`。点击名称可查看触发规则。
+**怎么看融合标记**　36 个非原则入口中，有 13 个已融入 DeliveryKit。表中的“交付”指 `delivery-mode`，“复盘”指 `automate-delivery`。点击名称可查看触发规则。
 
 - **已融入**表示默认入口已引用表中列出的方法。只需这部分能力就不用另装。要直接运行原生技能的其他步骤，再按安装建议选择。
 - **未引用**表示默认入口没有直接读取该技能的原文。即使已有相似能力，如流程调查与 `how`，也按未引用标记。
@@ -170,7 +170,7 @@ python3 -I -B tools/install.py doctor pstack
 | `figure-it-out` | 未引用 | 为复杂迁移等任务另建执行计划、实验循环与决策记录 | 优先用现有设计、分批计划与验收流程 |
 | `reflect` | **已融入** · [复盘](../../skills/automate-delivery/SKILL.md) · 筛选长期有效的改进建议 | 从当前会话提炼技能修改，原版涉及读取完整记录和修改副本 | 用 `automate-delivery` 先提出候选 |
 | `no-prose` | **已融入** · [复盘](../../skills/automate-delivery/rules.md) · `audit` 清点并分类规则 | 审计并删减规则，原版包含改代码、删除文本和多轮盲测 | 用 `automate-delivery audit` 审计，另用 `automate-delivery eval` 评估 |
-| `no-comments` | 未引用 | 委派检查并修改代码注释，可能与项目注释规范冲突 | 仅在明确授权的专项清理中使用 |
+| `no-comments` | **已融入** · [交付](../../skills/delivery-mode/playbooks/implement.md) · 把已核实的注释约束落实到类型、校验或测试 | 原生入口会派工清理注释 | DeliveryKit 仅取约束表达建议，遵守项目注释规范 |
 | `arena` | 未引用 | 并行产生多个候选，再择优组合，增加模型和隔离环境成本 | 只在高价值方案确需竞争时评估 |
 | `swarm` | 未引用 | 批量派发并行任务并汇总结果 | 先明确分工、授权和资源预算，避免重复审核 |
 | `ketchup-video` | 未引用 | 将进度制成字幕视频，需要处理截图、录屏等材料 | 日常使用 `ketchup` 或文字进度摘要 |

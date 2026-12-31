@@ -1,6 +1,6 @@
 # Python 与 Java 个人本地代码质量检查方案
 
-[B1 工具验证](local-complexity-b1.md)、B2 终端自查和 B3 个人设置及处置已实现。直接查看[命令示例](#检查范围与执行时机)。B4 已接入 delivery-mode 的[生成后检查](#生成后检查)和[交互查询](#按需查询)，默认关闭自动检查。B5 支持[工具安装和项目规范](#工具安装和项目规范)。[B6 测试覆盖率与补测复核](local-complexity-b6.md)已实现，按需选择测试路径和已有报告。现有 CR 能力见[审核范围](review-scope.md)。
+[B1 工具验证](local-complexity-b1.md)、B2 终端自查和 B3 个人设置及处置已实现。直接查看[命令示例](#检查范围与执行时机)。B4 已接入 delivery-mode 的[生成后检查](#生成后检查)和[交互查询](#按需查询)，默认关闭自动检查。B5 支持[工具安装和项目规范](#工具安装和项目规范)。[B6 测试覆盖率与补测复核](local-complexity-b6.md)已实现，按需选择测试路径和已有报告。已有覆盖率配置时用 `qc project --import-coverage` [预览可复用项](local-complexity-b6.md#b66-复用项目覆盖率配置)。现有 CR 能力见[审核范围](review-scope.md)。
 
 ## 要解决的问题
 

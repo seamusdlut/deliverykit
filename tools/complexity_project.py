@@ -121,8 +121,10 @@ def validate_rules(profiles):
 def validate_profile(data):
     import complexity_options as extra
     require(isinstance(data, dict) and data.get('root') == str(Path.cwd()), 'root 必须为当前仓库规范绝对路径')
-    require(data.keys() <= {'root', 'paths', 'exclude', 'profiles', 'auto', *METRICS.values(), *extra.FIELDS}, '未知项目配置字段')
+    require(data.keys() <= {'root', 'paths', 'exclude', 'profiles', 'auto', 'coverage_imports', *METRICS.values(), *extra.FIELDS}, '未知项目配置字段')
+    from complexity_import import validate_imports
     extra.validate(data)
+    validate_imports(data)
     require(type(data.get('auto', False)) is bool, '项目 auto 需要布尔值')
     for key in METRICS.values():
         if key in data:

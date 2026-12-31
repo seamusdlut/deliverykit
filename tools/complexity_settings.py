@@ -70,6 +70,7 @@ def restrictions(filename):
     require(path.is_file() and Path.cwd() not in path.parents, '--config 请指定仓库外 JSON')
     data = json.loads(path.read_text(encoding='utf8'), object_pairs_hook=unique)
     require(isinstance(data, dict) and 'profiles' not in data, '请通过 project 导入工具规则')
+    require('coverage_imports' not in data, '单次文件不接受导入配置')
     require('auto' not in data, '--config 不接受自动检查开关')
     require(not (data.keys() & (extra.FIELDS - extra.MINIMUMS.keys())), '单次文件不接受报告或测试绑定')
     return validate_profile(data)
@@ -144,6 +145,7 @@ def project(argv):
     parser.add_argument('--path', dest='paths', action='append')
     parser.add_argument('--exclude', action='append')
     parser.add_argument('--auto', choices=['on', 'off', 'inherit'], help='本项目启用、关闭或沿用本机偏好')
+    parser.add_argument('--import-coverage', nargs='?', const='', metavar='FILE', help='预览覆盖率配置，确认后加 --write')
     parser.add_argument('--ruff-config')
     parser.add_argument('--pmd-config')
     parser.add_argument('--reset', action='store_true', help='先恢复本项目默认设置')
@@ -151,6 +153,24 @@ def project(argv):
     args = parser.parse_args(argv)
     require(git('rev-parse', '--show-prefix') == b'\n', '请在仓库根目录执行')
     path = project_file()
+    if args.import_coverage is not None:
+        from complexity_import import import_settings
+        require(not any(v is not None and v is not False for k, v in vars(args).items()
+                        if k not in ('import_coverage', 'write')), '请单独导入覆盖率配置')
+        def prepare():
+            data = load(path)
+            import_settings(args.import_coverage, data, env.config().get('complexity', {}))
+            return validate_profile(data)
+        if not args.write:
+            prepare()
+            print('仅预览，核对后追加 --write 保存到个人设置')
+            return
+        with env.exclusive(Path(__file__)):
+            data = prepare()
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            save_json(path, data)
+        print('已保存覆盖率绑定，自动开关保持不变')
+        return
     if not args.write:
         require(not any(v is not None and v is not False for v in vars(args).values()), '请使用 --write 确认更新项目设置')
         print(path)

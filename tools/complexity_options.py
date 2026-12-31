@@ -54,6 +54,8 @@ def validate(data):
 
 def update(args, data):
     for key, root in REPORTS.items():
+        if getattr(args, key) is not None:
+            data.get('coverage_imports', {}).pop(key, None)
         if getattr(args, key) == '-':
             require(getattr(args, root) is None, '清除报告时不能指定源根')
             data.pop(key, None)
@@ -93,8 +95,11 @@ def binding_conflicts(data, allowed, exclusions):
 
 def resolve(args, repo, once, prefs):
     args.minimums = {}
+    args.default_minimums = set()
     for key, default in MINIMUMS.items():
         requested = getattr(args, key)
+        if requested is None and key not in once and key not in repo and key not in prefs:
+            args.default_minimums.add(key)
         value = requested if requested is not None else once.get(key, repo.get(key, prefs.get(key, default)))
         args.minimums[key] = max(percentage(value), repo.get(key, 0))
     args.coverage_limits = {k: repo[k] for k in MINIMUMS if k in repo}
@@ -113,6 +118,8 @@ def resolve(args, repo, once, prefs):
     args.reports = {} if args.no_coverage else {
         k: (path(selected[k]), path(selected[root], True)) for k, root in REPORTS.items() if k in selected
     }
+    args.coverage_imports = {k: v for k, v in repo.get('coverage_imports', {}).items()
+                             if bound and k in args.reports}
     require(not args.reports or bound or args.path, '请用 --path 明确生产范围')
     require(not args.confirm_coverage or args.reports, '请指定要确认的报告')
     args.test_only = bool(explicit and not args.path and not args.reports)

@@ -8,7 +8,8 @@ import re
 from xml.etree import ElementTree as XML
 
 from complexity_result import changed, finding
-from complexity_scope import moves, working_file
+from complexity_scope import excluded, moves, working_file
+from complexity_import import current
 from review_scope import lines, require, unique
 
 MAX_BYTES = 32 * 1024 * 1024
@@ -119,7 +120,8 @@ def entries(raw, java):
         doc = json.loads(raw.decode('utf8'), object_pairs_hook=unique)
         meta = doc['meta']
         require(meta['format'] in (2, 3) and isinstance(doc['files'], dict), '未知报告格式')
-        return doc['files'].items(), meta.get('branch_coverage') is True
+        flag = meta.get('branch_coverage')
+        return doc['files'].items(), flag if type(flag) is bool else None
     text = raw.decode('utf8')
     # Remove only the well-known declaration. Reject all other DTDs before XML parsing.
     text = re.sub(r'<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1\.[01]//EN" "report\.dtd">', '', text)
@@ -133,9 +135,8 @@ def entries(raw, java):
             for pkg in doc.findall('package') for node in pkg.findall('sourcefile')), True
 
 
-def measure(raw, java, root, selected, gaps):
+def measure(files, branches, java, root, selected, gaps):
     source = Path.cwd() / root
-    files, branches = entries(raw, java)
     matches = {}
     for name, file in files:
         full = source / name
@@ -157,7 +158,7 @@ def metric(covered, total, complete, threshold):
     return dict(covered=covered, total=total, threshold=threshold, status=state)
 
 
-def summarize(args, selected, measured, complete, gaps, items, intervals):
+def summarize(args, selected, measured, complete, gaps, items, intervals, limits):
     hit = total = cb = branches = 0
     branch_ok = True
     for name, (rows, valid) in measured.items():
@@ -184,7 +185,11 @@ def summarize(args, selected, measured, complete, gaps, items, intervals):
     for key, hits, size, valid in [('line', hit, total, complete), ('branch', cb, branches, complete and branch_ok)]:
         if (selected or not complete) and (not measured or key == 'branch' and not any(ok for _, ok in measured.values())):
             hits = size = None
-        result[key] = metric(hits, size, valid, args.minimums[prefix + key])
+        field = prefix + key
+        threshold = args.minimums[field]
+        if field in limits:
+            threshold = limits[field] if field in args.default_minimums else max(threshold, limits[field])
+        result[key] = metric(hits, size, valid, threshold)
     return result
 
 
@@ -194,7 +199,7 @@ def read_report(name):
     return data
 
 
-def coverage(args, pairs, gaps, items):
+def coverage(args, pairs, gaps, items, meta):
     result = {}
     source_gaps = set(gaps)
     for key, (name, root) in args.reports.items():
@@ -203,6 +208,13 @@ def coverage(args, pairs, gaps, items):
         language = {p: pair for p, pair in pairs.items() if p.endswith(suffix)}
         # A file entering the measured module is new to that module.
         scoped = {p: pair for p, pair in language.items() if Path(p).is_relative_to(root)}
+        outside = sum(not Path(p).is_relative_to(root) and pair[1] is not None
+                      and (args.snapshot or bool(changed(pair)[1])) for p, pair in language.items())
+        spec = args.coverage_imports.get(key) if scoped or not args.after_edit else None
+        stale = spec and not current(spec, meta)
+        if spec and not stale:
+            scoped = {p: v for p, v in scoped.items() if not excluded(p, spec['exclude'])
+                      and (not spec['include'] or excluded(p, spec['include']))}
         moved, uncertain = moves(scoped)
         destinations = set(moved.values())
         selected = {p: pair for p, pair in scoped.items() if pair[1] is not None and p not in destinations}
@@ -214,18 +226,25 @@ def coverage(args, pairs, gaps, items):
         measured = {}
         info = dict(source=key, path=name, root=root, files=len(selected), confirmed=args.confirm_coverage,
                     mode='snapshot' if args.snapshot else 'diff', sha256=None)
-        info['outside_root'] = sum(p not in scoped and pair[1] is not None
-                                   and (args.snapshot or bool(changed(pair)[1]))
-                                   for p, pair in language.items())
+        info['outside_root'] = outside
         if info['outside_root'] and not args.bound_reports:
             local.add((name, '部分入选源码不在报告源根内'))
-        if selected and not args.confirm_coverage:
+        limits = spec['limits'] if spec and java and not stale else {}
+        if spec:
+            info['import'] = spec
+        if stale:
+            info['confirmed'] = False
+            local.add((spec['path'], '覆盖率配置变化或缺失，请重新导入'))
+        elif selected and not args.confirm_coverage:
             local.add((name, '请核实报告与候选、源根和测试范围后传 --confirm-coverage'))
         elif selected:
             try:
                 raw = read_report(name)
                 info['sha256'] = hashlib.sha256(raw).hexdigest()
-                measured = dict(measure(raw, java, root, selected, local))
+                files, branches = entries(raw, java)
+                measured = dict(measure(files, branches, java, root, selected, local))
+                if spec and not java and branches is False:
+                    limits = spec['limits']
                 del raw
             except GroupedReport:
                 local.add((name, 'JaCoCo 分组报告无法核实源根，请指定单模块 XML'))
@@ -235,7 +254,9 @@ def coverage(args, pairs, gaps, items):
         if any(not p or p.endswith(suffix) for p, _ in source_gaps) or uncertain.intersection(selected):
             local.add((name, '源码范围不完整或移动归属待核实'))
         info['matched'] = len(measured)
-        info.update(summarize(args, selected, measured, not local, local, items, intervals))
+        if spec:
+            info['imported_limits'] = limits if args.snapshot else {}
+        info.update(summarize(args, selected, measured, not local, local, items, intervals, limits))
         info['reasons'] = sorted({reason for _, reason in local})
         gaps.update(local)
         result[lang] = info
@@ -258,6 +279,10 @@ def headers(data, short):
         mode = '存量' if info['mode'] == 'snapshot' else '增量'
         source = '人工确认' if info['confirmed'] else '未确认'
         outside = f" 源根外{info['outside_root']}" if info['outside_root'] else ''
+        if 'import' in info:
+            spec = info['import']
+            yield ('导入 ' + short(spec['path'], 40) + ' 范围 ' + short(','.join(spec['include']) or info['root'], 40)
+                   + ' 排除 ' + short(','.join(spec['exclude']) or '无', 40))
         yield (f"{lang} {mode}覆盖率 源根 {short(info['root'], 60)} {source} 匹配{info['matched']}/{info['files']}{outside} "
                + summary('行', info['line']) + ' ' + summary('分支', info['branch']))
 
@@ -275,8 +300,14 @@ def prioritize(items, records, limit):
 
 def recheck(meta, items, gaps, candidate_changed):
     for lang, info in meta.get('coverage', {}).items():
+        spec = info.get('import')
         if candidate_changed:
             reason = '候选变化'
+        elif spec and not current(spec, meta):
+            reason = '覆盖率配置变化或缺失，请重新导入'
+            gaps.add((spec['path'], reason))
+            if reason in info['reasons']:
+                continue
         elif info['sha256'] is not None:
             try:
                 if hashlib.sha256(read_report(info['path'])).hexdigest() == info['sha256']:

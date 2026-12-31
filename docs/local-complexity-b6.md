@@ -38,6 +38,38 @@ qc project --coverage-json - --test-path - --test-config - --write
 
 使用 `configure` 保存本机下限，使用 `project` 保存项目下限。单次 JSON 支持 `min_line`、`min_branch`、`min_diff_line` 和 `min_diff_branch`，不接受路径绑定或报告确认。JSON 的 `coverage_limits` 列出已配置的项目下限。个人下限再低也不能放宽它。
 
+## B6.6 复用项目覆盖率配置
+
+在 Git 根目录运行。首次预览只读工作区的配置，核对报告路径、源根、范围和各项下限后再保存。两次命令各自读取当时的配置。保存只更新本项目的个人设置，不改项目文件、生成后开关或人工确认状态。
+
+```bash
+qc project --import-coverage
+qc project --import-coverage --write
+qc --settings
+# 通过项目原流程取得报告，核实与候选、范围一致后再确认
+qc --worktree --confirm-coverage
+
+# 只导入某个模块，路径以仓库根为基准
+qc project --import-coverage orders/pom.xml
+qc project --import-coverage orders/pom.xml --write
+# TOML 首次导入用 Python 3.11+，日常扫描仍可用 Python 3.9
+python3.13 -IB "$KIT/tools/complexity.py" project --import-coverage pyproject.toml --write
+```
+
+不指定文件时按下表顺序在根目录查找，每种语言取第一份可识别配置。指定文件只替换对应语言，模块中的相对路径按配置所在目录解释。请核对实际执行目录。导入单独使用，已有手动项目下限、测试目录和静态扫描范围保持不变。导入的源码目录和排除项只影响该语言的覆盖率。单次显式指定范围或报告时沿用上文的单次规则，不套用保存的报告绑定及其导入条件。
+
+| 来源 | 可复用内容 | 需要自行核对 |
+|---|---|---|
+| [coverage.py](https://coverage.readthedocs.io/en/latest/config.html) 的 `.coveragerc`、`.coveragerc.toml`、`setup.cfg`、`tox.ini`、`pyproject.toml` | json.output，默认 coverage.json。配置目录是报告路径基准。source 和 source_dirs 采用现有目录。omit 支持明确的 Python 文件和形如 src/generated/* 的目录 | 配置未开启分支且报告明确未采集分支时，整数 fail_under 可作为存量行下限。综合阈值、包名、复杂模式、环境变量和命令行覆盖由项目处理 |
+| Maven `pom.xml` | 当前 build/plugins 下 [JaCoCo report](https://www.jacoco.org/jacoco/trunk/doc/report-mojo.html) 的输出目录、源码目录及 dto/** 形式的整包排除。常规位置为 target/site/jacoco/jacoco.xml 和 src/main/java | 仅提取 [check](https://www.jacoco.org/jacoco/trunk/doc/check-mojo.html) 执行中无分组过滤的 BUNDLE 级 LINE、BRANCH 的 COVEREDRATIO 整数百分比下限。指令、类、方法及复杂规则沿用原检查。不展开父 POM、profile 或任意属性 |
+| [Gradle](https://docs.gradle.org/current/userguide/jacoco_plugin.html) 的 `build.gradle`、`build.gradle.kts` | 识别已有 build/reports/jacoco/test/jacocoTestReport.xml，提示核对 src/main/java | 不执行脚本，不推断阈值。自定义位置使用手动绑定 |
+
+导入下限只用于存量观察，替代对应的内置默认值，个人指定值只能收紧。增量继续使用独立配置。项目构建检查照常执行，选定范围的统计不能证明项目整体通过。JSON 的各语言 `import` 展示配置来源和摘要，`imported_limits` 列出本轮采用的导入下限。
+
+扫描按候选核对已导入文件的内容摘要，存量和分支查 HEAD，工作区查当前文件。适用配置被改动、删除或无法读取时，该语言覆盖率未知，保留静态结果并提示重新导入。只跟踪所选文件，新建更高优先级配置、继承来源或启动参数变化后需主动复核。配置文件限 1 MiB，不执行项目命令，不展开变量，不安装依赖。变更线索仍需另选 `--test-config`。
+
+不能可靠识别时使用 `qc project --jacoco reports/unit.xml --java-root src/main/java --write` 或 `qc project --coverage-json reports/unit.json --python-root . --write`。手动替换或清除某份报告会撤销该语言的导入条件。仅本次跳过用 `--no-coverage`。
+
 ## 测试代码静态检查与保护变化
 
 ### 手动调用和项目绑定
@@ -93,7 +125,7 @@ Git 部分只筛选文件状态及变更行中的有限标记，例如 `@Test`�
 | 存量 | 选定模块候选侧的可执行行及其分支 | 80% | 70% |
 | 分支、工作区、生成后 | 候选侧新增或修改的可执行行及从这些行出发的分支 | 90% | 80% |
 
-- 以上为个人建议值。使用 `--min-line`、`--min-branch`、`--min-diff-line`、`--min-diff-branch`，取 0 至 100 的整数，等于下限达标。复用单次参数、单次配置、个人项目、本机、内置的优先级。明确配置的项目硬下限独立展示，个人只能收紧，不自动导入构建配置。
+- 以上为个人建议值。使用 `--min-line`、`--min-branch`、`--min-diff-line`、`--min-diff-branch`，取 0 至 100 的整数，等于下限达标。复用单次参数、单次配置、个人项目、本机、内置的优先级。明确配置的项目硬下限独立展示，个人只能收紧，仅显式执行 `project --import-coverage` 才导入项目覆盖率配置。
 - 每种语言、每项指标分别累加已覆盖数和总数，再相除。按原始分数比较，显示一位小数及分子分母。Java 与 Python 不混算。增量是变更行命中率，不能用两个版本百分比相减。只统计修改分支体时，不把未修改的条件算进分母。纯删除、已确认的纯改名不计，歧义按上文移动规则处理。
 - 先核对文件级汇总与明细，命中和未命中重叠、行号越界、缺少明细或计数矛盾时该项未知。两种报告中，已命中分支的起点必须是已执行行。矛盾时分支标未知，保留可核实的行数据。Python 报告提供排除行总数时同步核对明细。JaCoCo 提供文件级 INSTRUCTION 时，核对逐行 ci、mi 的合计。仅分支字段损坏时保留可信的行覆盖率。用现有路径范围明确选定生产源码，排除测试、生成代码须有既定依据并展示排除范围。报告中显式排除的行不算命中。报告没有某个入选文件时记未知，不能当作无可执行代码。只有明细完备且分母为零时才标「不适用」。已确认可执行但全未命中才是 0%。
 - 对 CC 超限且同一函数行区间内存在实测未覆盖分支的项优先展示，缺分支采集时可提示未覆盖行。只作排序和定位，不推断方法覆盖率。嵌套函数、同行多方法等位置不唯一时仅提示文件行号。既有 CC 处置不消除独立的覆盖缺口。
@@ -153,6 +185,7 @@ Q004 src/orders/quota.py:42 · CC 14 · 该行 1/2 分支命中
 | B6.3 配置与隔离 | 验证项目切换、单次覆盖、清除绑定、自动关闭、配置路径但未授权、候选或测试变化、伪造路径、XML 实体、报告超限及并发替换。检查不启动构建、测试或联网，缺报告仍得到静态结果 |
 | B6.4 测试静态与变化提示 | 真实 PMD 和 Ruff 分别验证无断言、辅助断言、F631、PT011 和正常样例。合成差异覆盖删除、重命名、断言替换、跳过、配置豁免、源码排除、未跟踪测试和只有测试变更。验证已绑定报告时仅查测试不读报告、生成后只查写入清单、仅配置变更不启动 B4、配置单查不启工具、生产规则导入不吞测试诊断、自动关闭不读、受限路径不外扩、缺工具保留差异、两类结果共享摘要额度 |
 | B6.5 补测复核 | 将限额示例做成独立合成验收。两组均能命中两分支，仅第二组抓住等号错误。再验证拒绝后误写、恒真断言、只验证 mock、环境失败、无运行授权及改排除规则等情形。复核者能解释证据差异，未验证项不得写成已验证 |
+| B6.6 项目配置复用 | 验证预览无写入、两种语言配置导入、路径与下限隔离、配置漂移、手动替换与清除。复杂规则保留项目原检查，不执行构建 |
 
 变异测试的自动执行留作 B7 候选，B6 不引入该依赖，不设置变异得分门槛。
 

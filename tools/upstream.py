@@ -15,12 +15,9 @@ NATIVE = {name: f'skills/{name}/SKILL.md' for name in ('automate-me','poteto-mod
 REPOS = ('pstack', 'superpowers', 'mattpocock-skills')
 sys.path.insert(0, str(ROOT/'tools'))
 import environment as env
+from paths import MAINTENANCE_SCRIPTS
+from lib.validation import require, unique
 GIT, ENV = env.GIT, env.ENV
-
-
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
 
 
 def digest(data):
@@ -29,7 +26,9 @@ def digest(data):
 
 def snapshot():
     h = hashlib.sha256()
-    files = [LOCK, ROOT/GUIDE, *ROOT.glob('tools/**/*.py'), *ROOT.glob('adapters/**/*'), *ROOT.glob('skills/**/*')]
+    files = [LOCK, ROOT/GUIDE, *ROOT.glob('tools/**/*.py'),
+             *(ROOT/'scripts'/name for name in MAINTENANCE_SCRIPTS),
+             *ROOT.glob('adapters/**/*'), *ROOT.glob('skills/**/*')]
     for p in sorted(files):
         if p.is_file() and p.suffix in ('.py', '.md', '.yaml', '.lock'):
             h.update(str(p.relative_to(ROOT)).encode() + b'\0' + hashlib.sha256(p.read_bytes()).digest())
@@ -39,12 +38,6 @@ def snapshot():
 def git(repo, *args):
     require(repo in REPOS, 'unknown repository')
     return env.local_git(env.locate(repo), *args)
-
-
-def unique(pairs):
-    result = dict(pairs)
-    require(len(result) == len(pairs), 'duplicate JSON key')
-    return result
 
 
 def load(path=None):

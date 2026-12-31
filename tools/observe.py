@@ -2,8 +2,8 @@ import argparse
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from session_events import aggregate, session
-from workflow import Labels
+from lib.observation.session_events import aggregate, session
+from lib.observation.workflow import Labels
 import json
 
 if __name__ == '__main__':

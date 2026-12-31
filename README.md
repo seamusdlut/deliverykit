@@ -6,6 +6,8 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 [首次安装](#新机器开始使用) · [常用指令](#日常使用) · [设计目标与原则](docs/design.md#设计目标) · [流程图](docs/playbooks.md) · [CR 快捷指令](#当前分支快捷指令) · [分批验收](#分批交付) · [中途纠偏](#任务中途纠偏) · [复盘](#从复盘到修复) · [规则审计](#规则审计和效果评估)
 
+[交付规范索引](skills/delivery-mode/standards/README.md) · [工程目录与维护](docs/engineering/layout.md)
+
 ## 日常使用
 
 在要开发的项目里打开对话，直接发送下面的指令。Codex 用 `$delivery-mode`，Qoder 用 `/delivery-mode`。尚未安装时，也可以在对话中指定[主入口文件](skills/delivery-mode/SKILL.md)。
@@ -32,7 +34,7 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 ### 界面开发和评审
 
-沿用现有指令。界面任务按需进入[交互设计与实施](skills/delivery-mode/frontend/interaction.md)、[界面审核](skills/delivery-mode/frontend/review.md)和[验证](skills/delivery-mode/frontend/verification.md)。例如，审核编辑器时会追踪逐次输入、焦点与刷新后的草稿，区分代码可证的结果和实际操作证据。
+沿用现有指令。界面任务按需进入[交互设计与实施](skills/delivery-mode/standards/frontend/interaction.md)、[界面审核](skills/delivery-mode/standards/frontend/review.md)和[验证](skills/delivery-mode/standards/frontend/verification.md)。例如，审核编辑器时会追踪逐次输入、焦点与刷新后的草稿，区分代码可证的结果和实际操作证据。
 
 适用于网页、移动端和桌面应用。沿用各项目自己的组件、测试工具和验收约束。无需安装指定浏览器或新增技能入口。视觉方案比较和像素等价验证按任务分别启用。
 
@@ -86,7 +88,7 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 | 核实别人提出的 CR 意见 | `$delivery-mode 只核实下面这些 CR 意见，区分误报、值得修和可延期的问题，先不修改。` |
 | 只复验上轮修复 | `$delivery-mode 复验上轮修复，检查原问题是否消失、是否引入新问题。` |
 
-审核分别核对业务目标和工程规范。完整读取候选版本的适用项目规约，逐份记录依据。仅有关键词检索结果时工程审核不能通过。发现方案、实现或测试不一致时，先判断应改哪一方。详见[双向核实规则](skills/delivery-mode/playbooks/review-deviation.md)、[架构判断](skills/delivery-mode/architecture.md)和[审核范围与证据复用](docs/review-scope.md)。
+审核分别核对业务目标和工程规范。完整读取候选版本的适用项目规约，逐份记录依据。仅有关键词检索结果时工程审核不能通过。发现方案、实现或测试不一致时，先判断应改哪一方。详见[双向核实规则](skills/delivery-mode/playbooks/review-deviation.md)、[架构判断](skills/delivery-mode/standards/design/architecture.md)和[审核范围与证据复用](docs/review-scope.md)。
 
 重构直接用 `cr`。纯重构核对原有行为是否保持。新增功能同时改写旧路径时，分别验证获准的变化和旧调用方仍依赖的行为。例如新增批量排序，还要检查旧入口是否仍保留输入顺序。
 
@@ -243,6 +245,6 @@ Qoder CLI 可传入明确指定的原生主日志或流式记录。原生格式�
 
 ## 延伸阅读
 
-[详细设计](docs/design.md) · [源码比较](docs/upstream-comparison-2026-12-26.md) · [pstack 核查](docs/pstack-audit.md)
+[详细设计](docs/design.md) · [源码比较](docs/research/upstream-comparison-2026-12-26.md) · [pstack 核查](docs/research/pstack-audit.md)
 
 [融合效果评估与记录表](docs/evaluation.md) · [新会话验收场景](tests/scenarios.md)

@@ -119,7 +119,7 @@ python3 -I -B tools/install.py doctor pstack
 
 | 原生入口 | DeliveryKit 融合情况 | 什么时候用 | 使用条件与边界 |
 |---|---|---|---|
-| `architect` | **已融入** · [交付](../skills/delivery-mode/architecture.md) · 跨模块设计与状态归属 | 比较模块划分、接口与状态归属 | 大型设计可能转入 `arena`，先核对委派条件 |
+| `architect` | **已融入** · [交付](../skills/delivery-mode/standards/design/architecture.md) · 跨模块设计与状态归属 | 比较模块划分、接口与状态归属 | 大型设计可能转入 `arena`，先核对委派条件 |
 | `tdd` | 未引用 | 用失败测试驱动实现或缺陷修复 | 需要明确的测试路径和写入授权。已有同名技能时只选一个来源 |
 | `typescript-best-practices` | 未引用 | 专项检查 TypeScript 或 TSX 代码 | 先与项目规范和现有静态检查核对，避免重复约束 |
 | `interrogate` | **已融入** · [交付](../skills/delivery-mode/playbooks/review.md) · 评审时判定问题是否已复现 | 对争议设计或补丁寻求独立反例 | 原版引用 `in-your-own-words` 和 `arena`，可能创建工作树、派工和运行代码。只读分支审核用 `delivery-mode cr` |
@@ -135,7 +135,7 @@ python3 -I -B tools/install.py doctor pstack
 | `automate-me` | **已融入** · [复盘](../skills/automate-delivery/SKILL.md) · 仅提取历史行为线索 | 通过访谈或指定历史材料起草个人模式 | 优先用[适配入口](#个人模式与文字校对)。只复盘交付用 `automate-delivery` |
 | `correct` | **已融入** · [复盘](../skills/automate-delivery/SKILL.md) · 重复错误归因；[交付](../skills/delivery-mode/playbooks/implement.md) · 采纳后验证防护 | 独立排查反复出现的工程错误并建立防护 | 原版涉及修复、提交和规则表维护。只要候选时用 `automate-delivery` |
 | `show-me-your-work` | 未引用 | 长任务需要逐条保存决策、理由和证据 | 会写 TSV 文件，先确认保存位置和提交范围 |
-| `create-verification-skill` | **已融入** · [交付](../skills/delivery-mode/frontend/verification.md) · 仅复用验证入口调查 | 为项目建立按用户路径操作应用的验证技能 | 需写入项目并运行应用，先准备隔离数据 |
+| `create-verification-skill` | **已融入** · [交付](../skills/delivery-mode/standards/frontend/verification.md) · 仅复用验证入口调查 | 为项目建立按用户路径操作应用的验证技能 | 需写入项目并运行应用，先准备隔离数据 |
 | `maintain-verification-skill` | 未引用 | 更新已有验证技能和功能清单 | 涉及并行检查、实际操作应用，可能创建 PR，逐项核对授权 |
 | `create-formal-verification-skill` | 未引用 | 为高风险且难用普通测试覆盖的逻辑创建形式化验证技能 | 先选定验证目标、工具和允许写入的目录 |
 | `maintain-formal-verification-skill` | 未引用 | 代码变化后更新模型、验证程序或性质并重跑 | 依赖已有验证资产，核对原契约，避免跟着错误实现改预期 |

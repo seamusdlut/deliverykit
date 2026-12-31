@@ -1,6 +1,6 @@
 # DeliveryKit 设计与上游融合
 
-本地实现已完成，实际交付效果仍需在 Codex 和 Qoder 中验证。[README](../README.md) 介绍日常用法。[第 7 节](#7-三个上游怎样融合)解释如何组合三个上游，[源码比较](upstream-comparison-2026-12-26.md)记录选取依据和升级演练。
+本地实现已完成，实际交付效果仍需在 Codex 和 Qoder 中验证。[README](../README.md) 介绍日常用法。[第 7 节](#7-三个上游怎样融合)解释如何组合三个上游，[源码比较](research/upstream-comparison-2026-12-26.md)记录选取依据和升级演练。
 
 ## 1. 先解决什么
 
@@ -40,9 +40,9 @@ DeliveryKit 包含两个默认技能、[六个剧本](playbooks.md)、四道授�
 
 ### 界面行为如何进入交付
 
-一次性写入最终值会跳过逐次输入，检查错误标记也无法证明焦点到达。设计和开发用[交互规则](../skills/delivery-mode/frontend/interaction.md)明确从开始到恢复的可见结果。代码审核用[反例](../skills/delivery-mode/frontend/review.md)独立推演中间状态，沿用原来的两轴、清单和预算。只按实际界面影响加载，纯服务端内部变更无需执行界面验证。
+一次性写入最终值会跳过逐次输入，检查错误标记也无法证明焦点到达。设计和开发用[交互规则](../skills/delivery-mode/standards/frontend/interaction.md)明确从开始到恢复的可见结果。代码审核用[反例](../skills/delivery-mode/standards/frontend/review.md)独立推演中间状态，沿用原来的两轴、清单和预算。只按实际界面影响加载，纯服务端内部变更无需执行界面验证。
 
-[验证策略](../skills/delivery-mode/frontend/verification.md)按目标和项目已有能力选证据。浏览器、移动端和桌面端可以使用不同驱动。项目保存运行命令、数据准备和选择器，工具包仅保存通用判断。沿用原授权、脱敏和人工验收边界。缺少设备或权限时保留可证结论，单列缺口。
+[验证策略](../skills/delivery-mode/standards/frontend/verification.md)按目标和项目已有能力选证据。浏览器、移动端和桌面端可以使用不同驱动。项目保存运行命令、数据准备和选择器，工具包仅保存通用判断。沿用原授权、脱敏和人工验收边界。缺少设备或权限时保留可证结论，单列缺口。
 
 验收见[新会话场景](../tests/scenarios.md)。离线检查核对路由、原文与打包范围，实际检出能力需另用隔离样例评估。方法与剧本一同发布和回退，沿用锁定提交，无业务数据迁移。
 
@@ -62,6 +62,8 @@ DeliveryKit 包含两个默认技能、[六个剧本](playbooks.md)、四道授�
 
 ## 3. 组件与最小上下文
 
+参见[工程目录与维护](engineering/layout.md)与[交付规范索引](../skills/delivery-mode/standards/README.md)。
+
 ```text
 deliverykit/
   README.md                         安装、调用、卸载、边界
@@ -71,14 +73,16 @@ deliverykit/
   tools/environment.py              路径、可信程序和时区
   tools/bootstrap.py                初始化、同步、升级检查
   tools/doctor.py                   环境诊断
-  tools/adapters/                   分宿主事件转换
+  tools/lib/observation/adapters/   分宿主事件转换
   skills/delivery-mode/
     SKILL.md                        路由、资源检查、回复
     agents/openai.yaml              Codex 调用策略
     gates.md                        唯一运行时授权表
     principles.md                   唯一原则映射
     delivery-scope.md               批次、适用验收与修复边界
-    architecture.md                 架构取舍与复杂度判断
+    standards/design/               架构取舍与复杂度判断
+    standards/languages/            Java、Python 实施与审核
+    standards/frontend/             交互、审核与验收
     documentation.md                文档同步
     worker.md                       只读复核契约
     playbooks/{investigate,design,prototype,implement,review,delivery}.md
@@ -95,10 +99,11 @@ deliverykit/
   tools/install.py                  安装和移除自有链接
   tools/update_upstream.py          显式更新、预览差异与切换版本
   tools/observe.py                  单任务统计
-  tools/skill_events.py             核对上游读取回执，按会话汇总技能使用方式和结果
-  tools/workflow.py                 按调用和回执关联版本、剧本、候选及验证结果
-  tools/session_events.py           两种统计共享的归属、事件解析和脱敏
-  tests/check.py
+  tools/lib/observation/            日志归属、脱敏与回执
+  tools/lib/review/                 审核清单、核对、兼容性与复用
+  tools/lib/complexity/             质量检查、配置、报告和展示
+  scripts/                          源码打包和上游维护
+  tests/check.py                    按职责发现测试
   tests/fixtures/                    合成数据
   tests/scenarios.md                人工行为验收
 ```
@@ -171,7 +176,7 @@ deliverykit/
 
 ### 个人架构偏好
 
-[架构判断](../skills/delivery-mode/architecture.md)由设计、计划、实施、重构及两类评审共享。优先用简单实现满足业务、安全和项目约束。用实际变化检验职责归属、依赖方向、修改范围与测试成本。保留有依据的扩展点，不把架构偏好或设计模式当作通用门禁。具体分层、包依赖和例外由项目维护。
+[架构判断](../skills/delivery-mode/standards/design/architecture.md)由设计、计划、实施、重构及两类评审共享。优先用简单实现满足业务、安全和项目约束。用实际变化检验职责归属、依赖方向、修改范围与测试成本。保留有依据的扩展点，不把架构偏好或设计模式当作通用门禁。具体分层、包依赖和例外由项目维护。
 
 ### 按审核对象选择证据
 
@@ -259,7 +264,7 @@ pstack 提供工程判断，Superpowers 补需求探索、计划生成、自查�
 | 三套原生技能串联 | 可直接调用各自入口 | 审批、任务分派、修复轮次、审核范围相互覆盖，升级会直接影响行为 |
 | **选定原文片段，按提交锁定** | 能复用针对性的方法，也能对每次变化逐项审查 | 需要维护少量边界与回放用例。若某片段长期不能改善结果，删除引用 |
 
-[源码比较及实际片段边界](upstream-comparison-2026-12-26.md)记录了最初 13 项的双版本比较。[pstack 使用核查](pstack-audit.md)补足另外 3 项及其使用边界。这里采用本地可验证的稳定候选。初始基线允许离线验证指定 SHA，无须先联网。只有核对远端后才能声称是最新稳定版本。
+[源码比较及实际片段边界](research/upstream-comparison-2026-12-26.md)记录了最初 13 项的双版本比较。[pstack 使用核查](research/pstack-audit.md)补足另外 3 项及其使用边界。这里采用本地可验证的稳定候选。初始基线允许离线验证指定 SHA，无须先联网。只有核对远端后才能声称是最新稳定版本。
 
 | 来源 | 选版时的完整提交 | 如何选版 |
 |---|---|---|
@@ -416,7 +421,7 @@ python3 -I -B tools/update_upstream.py activate --lock upstream.candidate.lock -
 
 **如何控制维护成本。** 每次以活动锁为起点比较到目标 SHA，避免跳版本漏改。发现阶段只做静态检查，不执行候选脚本。先核对完整文件清单，再从锁文件、原则表和剧本反查使用位置。自然语言中的隐含依赖无法可靠静态解析，未分类改动必须列出，不算无影响。非必要的新功能可以跳过，不为每项变化维护第二份索引。默认整库使用一个 SHA，某个必需引用失败时不拼接两个 pstack 版本，其他两家可独立评估。任务开始记录活动锁、工具与规则文件的联合摘要，后续读取与关键操作前核对。摘要变化即停止混读，恢复原快照后继续。激活只允许绑定原摘要且已验证的单库锁变更，涉及规则和选择器变更须整体维护和回退。
 
-**交给用户的摘要。** 只报当前可用版本、实际行为变化、未解决的兼容性和是否建议采纳。标明仅更新了上游工作区、已验证候选或已激活中的真实状态。仅检查更新不得顺带升级。无需选择的维护差异按需展开。[历史差异演练](pstack-audit.md#7-历史更新演练)提供具体反例。
+**交给用户的摘要。** 只报当前可用版本、实际行为变化、未解决的兼容性和是否建议采纳。标明仅更新了上游工作区、已验证候选或已激活中的真实状态。仅检查更新不得顺带升级。无需选择的维护差异按需展开。[历史差异演练](research/pstack-audit.md#7-历史更新演练)提供具体反例。
 
 ### 7.6 升级验收与维护成本
 
@@ -462,7 +467,7 @@ python3 -I -B tools/update_upstream.py activate --lock upstream.candidate.lock -
 
 ### 离线检查
 
-在仓库根目录运行 `python3 -I -B tests/check.py`。检查使用本地 Git 对象和临时合成样本。失败时按输出的测试名定位到[对应断言](../tests/check.py)。
+在仓库根目录运行 `python3 -I -B tests/check.py`。检查使用本地 Git 对象和临时合成样本。失败时按输出中的模块和测试名定位断言，按[目录说明](engineering/layout.md)单独运行对应测试组。
 
 | 检查对象 | 主要反例 |
 |---|---|

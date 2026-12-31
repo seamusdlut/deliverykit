@@ -6,8 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'tools'))
-from session_events import TZ, baseline, signals, timestamp, window
-from workflow import Labels
+from lib.observation.session_events import TZ, baseline, signals, timestamp, window
+from lib.observation.workflow import Labels
 
 
 def report(args, project, now):

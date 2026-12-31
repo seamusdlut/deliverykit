@@ -199,7 +199,7 @@ qc --worktree --after-edit auto --path src/a.py --path src/B.java
 
 ```python
 from complexity import options, report, render
-from complexity_edit import capture
+from lib.complexity.edit import capture
 
 args = options(['--worktree', '--after-edit', 'auto', '--path', 'src/a.py'])
 start = capture(args)  # 首次编辑前
@@ -315,7 +315,7 @@ NLOC 超限 7，参数超限 2，PMD 命中 0，重复检测未启用，覆盖�
 
 对于声明为重构、出现拆合或移动、修改后仍有复杂分支的情况，人工或获准的 Agent 根据调用关系核实旧入口、新入口及提取方法。只在职责范围可比且函数没有重复计入时，比较最大 CC 和 Σ(CC−1)。后者扣除每函数一个基础值，只是辅助观察，不作为门禁。范围不清则不算总量。
 
-例如一个 CC 21 的函数变成四个 CC 6 的函数，峰值降至 6，分支估算仍是 20。核实新方法是否职责清晰、是否引入共享可变状态、调用顺序依赖或额外跳转。对照原入口的正常、边界和异常行为，涉及副作用时核实顺序和事务边界。记录测试证据与未覆盖路径。仅拆成连续步骤或行为未证时不能宣称重构成功。沿用[架构判断](../skills/delivery-mode/architecture.md)和[审核规则](../skills/delivery-mode/playbooks/review-code.md)。
+例如一个 CC 21 的函数变成四个 CC 6 的函数，峰值降至 6，分支估算仍是 20。核实新方法是否职责清晰、是否引入共享可变状态、调用顺序依赖或额外跳转。对照原入口的正常、边界和异常行为，涉及副作用时核实顺序和事务边界。记录测试证据与未覆盖路径。仅拆成连续步骤或行为未证时不能宣称重构成功。沿用[架构判断](../skills/delivery-mode/standards/design/architecture.md)和[审核规则](../skills/delivery-mode/playbooks/review-code.md)。
 
 ## 实施顺序与验收
 
@@ -323,7 +323,7 @@ NLOC 超限 7，参数超限 2，PMD 命中 0，重复检测未启用，覆盖�
 
 B1 对每种语言先跑三个最小样例，分别是无命中、有命中、语法损坏。对照源文件、预期函数和实际输出，核对工具返回码、文件路径映射、诊断位置与错误能否区分。再验证下表边界。工具无法给出稳定签名时保留单侧测量，禁止猜测配对。若某语言的基础工具无法区分运行失败与正常输出，该语言暂停接入，明确报告不支持，不阻断另一语言试用。两种语言均完成真实验证才能宣称双语言交付。
 
-PMD 可用规则清单内置在 tools/complexity_scan.py，执行时在私有临时目录生成 XML。验收从解包目录运行。对照工具原始结果复核摘要时使用合成数据，保留脱敏后的版本和结论。
+PMD 可用规则清单内置在 tools/lib/complexity/scan.py，执行时在私有临时目录生成 XML。验收从解包目录运行。对照工具原始结果复核摘要时使用合成数据，保留脱敏后的版本和结论。
 
 | 批次 | 交付 | 完成条件 |
 |---|---|---|

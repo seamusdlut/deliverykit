@@ -13,6 +13,7 @@ import tempfile
 from xml.etree import ElementTree
 
 from review_scope import env, require
+from complexity_scope import excluded
 
 RUFF = {'F821': '未定义名称', 'F823': '局部变量赋值前引用', 'B006': '可变默认值', 'B012': 'finally 中跳出'}
 PMD = {
@@ -22,11 +23,15 @@ PMD = {
 }
 
 
-def rules_xml(names):
+TEST_RUFF = {'F631': '非空元组作断言条件', 'PT011': '异常断言可能过宽'}
+TEST_PMD = {'UnitTestShouldIncludeAssert': '未识别到断言，请核实辅助方法或交互验证'}
+
+
+def rules_xml(names, category='errorprone'):
     return (
         '<ruleset name="quality" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">'
         '<description>DeliveryKit</description>'
-        + ''.join('<rule ref="category/java/errorprone.xml/' + name + '"/>' for name in names)
+        + ''.join('<rule ref="category/java/' + category + '.xml/' + name + '"/>' for name in names)
         + '</ruleset>'
     )
 
@@ -106,10 +111,10 @@ def measures(tool, cwd, files, records):
         )
 
 
-def ruff_inputs(folder, records, config_text):
+def ruff_inputs(folder, records, config_text, rules=RUFF):
     if config_text is None:
         lookup = {str(folder / name): data for name, data in records.items()}
-        return folder.parent, ['--isolated', '--select', ','.join(RUFF)], lookup, [folder]
+        return folder.parent, ['--isolated', '--select', ','.join(rules)], lookup, [folder]
     # Preserve relative names only in an isolated mirror for per-file ignores.
     mirror = folder.with_name('ruff-' + folder.name)
     mirror.mkdir()
@@ -126,7 +131,8 @@ def ruff_inputs(folder, records, config_text):
 
 
 def ruff_diagnostics(tool, folder, records, args, gaps):
-    cwd, flags, lookup, files = ruff_inputs(folder, records, args.ruff_toml)
+    rules = TEST_RUFF if getattr(args, 'test_rules', False) else RUFF
+    cwd, flags, lookup, files = ruff_inputs(folder, records, args.ruff_toml, rules)
     for start in range(0, len(files), 100):
         proc = invoke(tool, cwd, 'check', *flags, '--no-cache', '--target-version', args.python_version,
                       '--output-format', 'json', *files[start:start + 100])
@@ -137,7 +143,7 @@ def ruff_diagnostics(tool, folder, records, args, gaps):
             data = lookup[hit['filename']]
             line, col = (int(hit['location'][k]) for k in ('row', 'column'))
             code = hit['code']
-            if code in RUFF:
+            if code in rules:
                 data['diagnostics'].add((code, line, col, hit.get('message', '')))
             elif 'ruff' not in args.profiles or not re.fullmatch('[A-Z]+[0-9]+', code or '') or code == 'E902':
                 gaps.add((data['path'], 'Ruff 解析异常，请核对语法和 Python 版本'))
@@ -164,7 +170,7 @@ def java_diagnostics(tool, cwd, folder, records, version, gaps):
         gaps.add((records[Path(error['filename']).name]['path'], 'PMD 解析异常，请核对 Java 版本'))
     for file in report['files']:
         for hit in file['violations']:
-            require(hit['rule'] in PMD, 'unexpected rule')
+            require(hit['rule'] in PMD or hit['rule'] in TEST_PMD, 'unexpected rule')
             records[Path(file['filename']).name]['diagnostics'].add(
                 (hit['rule'], int(hit['beginline']), int(hit['begincolumn']), hit.get('description',''))
             )
@@ -215,9 +221,10 @@ def inputs(args, pairs):
         lang = 'python' if name.endswith('.py') else 'java'
         for side, content in enumerate(pair):
             if content is not None:
-                batches.setdefault((side, lang), []).append(name)
+                separate = args.duplicates and not getattr(args, 'test_rules', False) and excluded(name, args.test_paths)
+                batches.setdefault((side, lang, separate), []).append(name)
     needed = {'lizard'} if batches else set()
-    for _, lang in batches:
+    for _, lang, _ in batches:
         needed.add('ruff' if lang == 'python' else 'pmd')
     if batches and args.duplicates:
         needed.add('pmd')
@@ -249,7 +256,8 @@ def isolated_directory():
 def checks(args, folder, records, lang, gaps):
     cwd = folder.parent
     files = [folder / name for name in records]
-    yield 'lizard', lambda tool: measures(tool, cwd, files, records)
+    if not getattr(args, 'test_rules', False):
+        yield 'lizard', lambda tool: measures(tool, cwd, files, records)
     if lang == 'python':
         yield 'ruff', lambda tool: ruff_diagnostics(tool, folder, records, args, gaps)
     else:
@@ -263,14 +271,20 @@ def scan(args, pairs, gaps):
     batches, needed = inputs(args, pairs)
     if not batches:
         return {}, [], {}
+    testing = getattr(args, 'test_rules', False)
+    if testing:
+        needed.discard('lizard')
     with isolated_directory() as cwd:
         tools, versions_used = versions(args, needed, cwd, gaps)
         pmd_rules = args.profiles.get('pmd', {}).get('options', PMD)
-        (cwd / 'rules.xml').write_text(rules_xml(pmd_rules), encoding='utf8')
-        for (side, lang), names in batches.items():
-            folder = cwd / (lang + str(side))
+        rules = rules_xml(TEST_PMD, 'bestpractices') if testing else rules_xml(pmd_rules)
+        (cwd / 'rules.xml').write_text(rules, encoding='utf8')
+        for (side, lang, separate), names in batches.items():
+            folder = cwd / (lang + str(side) + ('-tests' if separate else ''))
             records = stage_sources(folder, names, pairs, side, results)
             for task, run in checks(args, folder, records, lang, gaps):
+                if task == 'cpd' and separate:
+                    continue  # Test CPD runs once in the independent test batch.
                 tool = tools.get('pmd' if task == 'cpd' else task)
                 if tool:
                     try:

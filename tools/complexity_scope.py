@@ -75,7 +75,7 @@ def blobs(ids):
     return result
 
 
-def working_file(name):
+def working_file(name, limit=None):
     # Anchor each component to its parent descriptor. A concurrent rename
     # cannot redirect the next open through a replacement symlink.
     path = Path(name)
@@ -99,7 +99,7 @@ def working_file(name):
         with os.fdopen(os.open(path.name, flags, dir_fd=directory), 'rb') as src:
             if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
                 raise OSError('not regular')
-            return src.read()
+            return src.read() if limit is None else src.read(limit + 1)
     except FileNotFoundError:
         return None
     finally:
@@ -126,7 +126,7 @@ def excluded(name, exclusions):
     return any(Path(name).is_relative_to(p) for p in exclusions)
 
 
-def workspace(selected, left, gaps, algo, written, exclusions):
+def workspace(selected, left, gaps, algo, written, exclusions, configs=()):
     names = set(left)
     indexed = {}
     for row in paths(git('ls-files', '-t', '--stage', '-z', '--', *selected)):
@@ -146,9 +146,9 @@ def workspace(selected, left, gaps, algo, written, exclusions):
                           '--ignore-submodules=all','-z','--',*selected)))
     dirty.update(extra)
     dirty.update(n for n in names if indexed.get(n)!=left.get(n,('',None))[1])
-    sources = {n for n in names if n.endswith(('.py','.java','/'))}
+    sources = {n for n in names if n in configs or n.endswith(('.py','.java','/'))}
     visible = indexed.keys() | set(extra)
-    check_excluded((sources | set(written)) - visible, gaps)
+    check_excluded((sources | set(written) | set(configs)) - visible, gaps)
     right, contents = read_files(sources & visible, left, gaps, algo)
     return right, contents, any(not excluded(p, exclusions) for p in dirty - sources), bool(names)
 
@@ -183,7 +183,7 @@ def read_files(names, left, gaps, algo):
             h.update(data)
             oid = h.hexdigest()
             result[name] = ('100644', oid)
-            if name.endswith(('.py', '.java')) and oid != left.get(name, ('', None))[1]:
+            if oid != left.get(name, ('', None))[1]:
                 contents[oid] = data
     return result, contents
 
@@ -246,8 +246,8 @@ def candidates(meta, left, right, gaps):
     return changes
 
 
-def load_pairs(changes, contents, gaps):
-    sources = {n: pair for n, pair in changes.items() if n.endswith(('.py', '.java'))}
+def load_pairs(changes, contents, gaps, configs=()):
+    sources = {n: pair for n, pair in changes.items() if n in configs or n.endswith(('.py', '.java'))}
     needed = {oid for pair in sources.values() for oid in pair if oid}
     contents.update(blobs(needed - contents.keys()))
     result = {}
@@ -261,6 +261,7 @@ def load_pairs(changes, contents, gaps):
 
 
 def collect(meta, written=()):
+    configs = meta.get('config_files', ())
     selected = meta['paths']
     gaps = set()
     exclusions = meta['exclude']
@@ -269,13 +270,13 @@ def collect(meta, written=()):
     unrelated = False
     if work:
         algo = 'sha1' if len(meta['head']) == 40 else 'sha256'
-        right, contents, unrelated, matched = workspace(selected, left, gaps, algo, written, exclusions)
-        left = {k:v for k,v in left.items() if k.endswith(('.py','.java'))}
+        right, contents, unrelated, matched = workspace(selected, left, gaps, algo, written, exclusions, configs)
+        left = {k:v for k,v in left.items() if k in configs or k.endswith(('.py','.java'))}
     else:
         right, contents = tree(meta['head'], selected, exclusions), {}
         matched = bool(left or right)
     changes = candidates(meta, left, right, gaps)
-    pairs = load_pairs(changes, contents, gaps)
+    pairs = load_pairs(changes, contents, gaps, configs)
     empty = (
         '路径无匹配，请核对目录'
         if selected and not matched

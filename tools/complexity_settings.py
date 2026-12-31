@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 
 import environment as env
+import complexity_options as extra
 from review_scope import digest, git, require, unique
 from complexity_project import METRICS, import_rules, load, ruff_toml, validate_profile
 from complexity_result import LIMITS
@@ -37,6 +38,7 @@ def configure(argv):
     for tool in TOOLS:
         parser.add_argument('--' + tool, help='可信绝对路径，传 - 清除')
     parser.add_argument('--auto', choices=['on', 'off'])
+    extra.add_minimums(parser)
     parser.add_argument('--max-cc', type=int)
     parser.add_argument('--write', action='store_true')
     args = parser.parse_args(argv)
@@ -56,6 +58,9 @@ def configure(argv):
             prefs['auto'] = args.auto == 'on'
         if args.max_cc is not None:
             prefs['maxCC'] = threshold(args.max_cc)
+        for key in extra.MINIMUMS:
+            if getattr(args, key) is not None:
+                prefs[key] = extra.percentage(getattr(args, key))
         save_json(env.CONFIG, settings)
     print('已更新本机设置。自动检查默认值', '开' if prefs.get('auto') else '关')
 
@@ -66,6 +71,7 @@ def restrictions(filename):
     data = json.loads(path.read_text(encoding='utf8'), object_pairs_hook=unique)
     require(isinstance(data, dict) and 'profiles' not in data, '请通过 project 导入工具规则')
     require('auto' not in data, '--config 不接受自动检查开关')
+    require(not (data.keys() & (extra.FIELDS - extra.MINIMUMS.keys())), '单次文件不接受报告或测试绑定')
     return validate_profile(data)
 
 
@@ -110,6 +116,7 @@ def apply_settings(args):
         args.restrictions = intersect(args.restrictions, select_paths(once['paths'], False))
     args.exclude = select_paths(repo.get('exclude', []) + once.get('exclude', []), False)
     apply_limits(args, repo, once, prefs)
+    extra.resolve(args, repo, once, prefs)
     for tool in TOOLS:
         if getattr(args, tool) is None:
             setattr(args, tool, prefs.get(tool))
@@ -131,6 +138,7 @@ def project_file():
 
 def project(argv):
     parser = argparse.ArgumentParser(description='更新当前仓库个人配置，规则文件传 - 取消导入', allow_abbrev=False)
+    extra.add_inputs(parser)
     for rule in METRICS:
         parser.add_argument('--max-' + rule.lower(), dest=METRICS[rule], type=int)
     parser.add_argument('--path', dest='paths', action='append')
@@ -144,7 +152,7 @@ def project(argv):
     require(git('rev-parse', '--show-prefix') == b'\n', '请在仓库根目录执行')
     path = project_file()
     if not args.write:
-        require(not any(vars(args).values()), '请使用 --write 确认更新项目设置')
+        require(not any(v is not None and v is not False for v in vars(args).values()), '请使用 --write 确认更新项目设置')
         print(path)
         return
     with env.exclusive(Path(__file__)):
@@ -163,6 +171,7 @@ def project(argv):
                 profiles.pop(tool, None)
             elif name:
                 profiles[tool] = import_rules(tool, name)
+        extra.update(args, data)
         validate_profile(data)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         save_json(path, data)

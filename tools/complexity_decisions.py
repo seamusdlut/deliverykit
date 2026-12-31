@@ -10,6 +10,7 @@ from pathlib import Path
 import uuid
 
 from complexity_result import LIMITS, PMD
+from complexity_scan import TEST_PMD, TEST_RUFF
 from complexity_settings import save_json
 from review_scope import digest, git, require, unique
 
@@ -83,10 +84,12 @@ def update(path, original, records):
 
 def rule_key(data, rule, path):
     python = path.endswith('.py')
-    tool = 'lizard' if rule in LIMITS else 'pmd' if rule in PMD or rule == 'CPD' else 'ruff'
+    tool = 'lizard' if rule in LIMITS else 'pmd' if rule in PMD or rule in TEST_PMD or rule == 'CPD' else 'ruff'
     version = data['python_version' if python else 'java_version']
     parameter = data['thresholds'].get(rule, 100 if rule == 'CPD' else None)
-    if tool in data['profiles'] and rule != 'CPD':
+    if rule in TEST_PMD or rule in TEST_RUFF:
+        parameter = 'test'
+    elif tool in data['profiles'] and rule != 'CPD':
         parameter = data['profiles'][tool]
     if rule in data['project_limits']:
         parameter = [parameter, data['project_limits'][rule]]
@@ -134,6 +137,11 @@ def closable(data, records, measurements):
     result = []
     for rid, record in records.items():
         path, rule = record['path'], record['rule']
+        if rule not in TEST_PMD and rule not in TEST_RUFF and measurements.get((path, 1), {}).get('test_only'):
+            continue
+        if (rule in TEST_PMD or rule in TEST_RUFF) and not any(
+                Path(path).is_relative_to(p) for p in data.get('test_checks', {}).get('paths', [])):
+            continue
         paths = record.get('members', [path])
         if (record['scope'] == data['scope'] and record['key'] == rule_key(data, rule, path)
                 and all((p, 1) in measurements and (p, rule) not in present for p in paths)):

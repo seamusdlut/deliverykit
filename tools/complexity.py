@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_scope import commit, digest, git, require
 from complexity_scope import collect, validate, select_paths
 import complexity_decisions as decisions
+import complexity_coverage as coverage
+import complexity_tests as checks
 from complexity_edit import compare_start, written_paths, require_enabled, MissingEditTools
 from complexity_project import check_rules
 from complexity_settings import apply_settings, auto_enabled, configure, preferences, project, TOOLS
@@ -77,6 +79,11 @@ def scan_parser(decision):
         p.add_argument('--probe', action='store_true', help='查看设置时执行已配置工具的版本命令')
         p.add_argument('--interactive', action='store_true', help='保留一次测量，逐行查询，exit 结束')
     p.add_argument('--after-edit', choices=['auto', 'once'], help='仅显式开启后检查写入文件，once 为兼容别名')
+    from complexity_options import add_inputs
+    add_inputs(p)
+    p.add_argument('--confirm-coverage', action='store_true', help='已核实本轮报告与候选、源根及范围一致')
+    p.add_argument('--no-coverage', action='store_true')
+    p.add_argument('--no-test-checks', action='store_true')
     add_queries(p)
     return p
 
@@ -113,7 +120,7 @@ def check_scan(args):
 
 def add_queries(p, interactive=False):
     p.add_argument('--show-all', action='store_true', help='列表包含静默项')
-    p.add_argument('--rule', choices=[*LIMITS, *DIAGNOSTICS, 'CPD', 'GAP'])
+    p.add_argument('--rule', choices=[*LIMITS, *DIAGNOSTICS, 'CPD', 'GAP', 'COVERAGE', 'TEST_CHANGE'])
     p.add_argument('--result', help='续页或详情对应的结果标识')
     view = p.add_mutually_exclusive_group()
     if not interactive:
@@ -173,8 +180,12 @@ def priority(row):
         return 0
     if kind in ('existing', 'improved', 'deleted', 'normal'):
         return 5
-    if rule in DIAGNOSTICS:
+    if rule in DIAGNOSTICS or row.get('urgent'):
         return 1
+    if row.get('hotspot') and row['missed_branch']:
+        return 1
+    if row.get('hotspot'):
+        return 2
     if kind == 'review':
         return 3
     return 2 if rule == 'CC' else 4
@@ -187,6 +198,7 @@ def report(args, start=None):
     meta = validate(args)
     check_rules(args.profiles, meta)
     written = written_paths(args, meta) if generated else ()
+    checks.extend_scope(args, meta)
     pairs, gaps, candidate, empty = collect(meta, written)
     initial_gaps = gaps.copy()
     work = meta.copy()
@@ -196,14 +208,38 @@ def report(args, start=None):
         empty = '已有改动文件无本次变化'
         args = argparse.Namespace(**vars(args))
         args.ignore_decisions = True
-    records, groups, versions = scan(args, pairs, gaps)
+    production, tests, configs = checks.split(args, meta, pairs)
+    extra_items, test_groups, test_versions = [], [], {}
+    if args.test_paths or args.test_configs:
+        extra_items, test_groups, test_versions, meta['test_checks'] = checks.inspect_changes(
+            args, production, tests, configs, gaps)
+    source_gaps = initial_gaps.copy()
+    if start is not None:
+        source_gaps.update(gaps)
+    records, groups, versions = scan(args, production, gaps)
+    versions.update(test_versions)
+    groups.extend(test_groups)
+    if args.reports:
+        moved, uncertain = checks.moves({p: pair for p, pair in production.items()
+                                        if p not in tests})
+        meta['coverage'] = coverage.coverage(args, production, set(moved.values()), uncertain,
+                                             source_gaps, extra_items)
+        meta['coverage_limits'] = args.coverage_limits
+        meta['coverage_exclusions'] = args.test_exclusions
+        coverage.prioritize(extra_items, records, args.max_cc)
+    if pairs:
+        empty = None
+    elif args.test_only and empty.startswith('没有适用'):
+        empty = '所选测试或配置无适用变化'
     if args.worktree:
         check_rules(args.profiles, work)
         _, second, actual, _ = collect(work, written)
         if candidate != actual or second != initial_gaps or commit('HEAD') != meta['head']:
             gaps.add(('', '工作区读取期间变化，需重新扫描'))
+            coverage.invalidate(meta, extra_items)
         gaps.update(second)
-    return build_report(args, meta, pairs, gaps, candidate, empty, records, groups, versions)
+    return build_report(args, meta, production, gaps, candidate, empty, records, groups, versions,
+                        extra_items, pairs, source_gaps)
 
 
 def assign_basis(args, items):
@@ -213,13 +249,15 @@ def assign_basis(args, items):
             value = row['after']
             if value and value > args.limits[rule]:
                 row['basis'] = ('project' if value > args.project_limits.get(rule, value) else 'personal')
-        elif rule in DIAGNOSTICS:
+        elif rule in DIAGNOSTICS and not row.get('test'):
             tool = 'ruff' if row['path'].endswith('.py') else 'pmd'
             row['basis'] = 'project' if tool in args.profiles else 'personal'
 
 
-def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, versions):
+def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, versions, extra_items, inputs, coverage_gaps):
     functions, items = classify(args, pairs, records, gaps)
+    gaps.update(coverage_gaps)
+    items.extend(extra_items)
     for tokens, members in groups:
         items.append(
             finding('observe', 'CPD', *members[0], '核实同步修改风险', tokens=tokens, members=members)
@@ -250,7 +288,7 @@ def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, ver
         # Bind decisions to effective options, and the scan result to the exact import.
         profiles={k: digest(spec['options']) for k, spec in args.profiles.items()},
         profile_sources={k: digest(spec) for k, spec in args.profiles.items()},
-        rules=fixed_rules(args),
+        rules=[] if args.test_only else fixed_rules(args),
         ruff_selection=args.profiles.get('ruff', {}).get('options'),
         python_version=args.python_version,
         java_version=args.java_version,
@@ -262,7 +300,12 @@ def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, ver
         items=items,
         empty=None if pairs or gaps else empty,
     )
-    original = decisions.apply(args, data, pairs, records)
+    measurements = dict(records)
+    if 'test_checks' in data:
+        for path in data['test_checks']['tested']:
+            if inputs[path][1] is not None:
+                measurements.setdefault((path, 1), dict(functions=[], test_only=True))
+    original = decisions.apply(args, data, inputs, measurements)
     data['result'] = digest([os.getcwd(), data])[:24]
     return data, original
 
@@ -386,6 +429,10 @@ def header_lines(args, data):
         f'CC 阈值 {short(args.max_cc, 32)}',
     ]
     header.extend(project_header(data))
+    header.extend(coverage.headers(data))
+    if 'test_checks' in data:
+        info = data['test_checks']
+        header.append(f"测试 {info['files']} 文件 · 静态命中 {info['diagnostics']} · 变化提示 {info['changes']} · 移动 {len(info['moves'])}")
     if data['decisions'] == 'incomplete':
         header.append('个人处置匹配不完整，请修复个人记录或使用 --ignore-decisions')
     elif data['decisions'] == 'ignored':
@@ -422,7 +469,8 @@ def header_lines(args, data):
     header.extend(
         LABELS[k] + ' ' + str(counts[k]) for k in LABELS if counts[k] or k in ('gap', 'review', 'alert')
     )
-    if any(counts[k] for k in ('review', 'deleted', 'improved')) or any(
+    if any(r['kind'] in ('review', 'deleted', 'improved') and not r.get('test')
+           and r['rule'] != 'TEST_CHANGE' for r in data['items']) or any(
         r['rule'] == 'CC' and (r.get('after') or 0) > args.max_cc for r in data['items']
     ):
         header.append('请复核重构前后职责与行为')
@@ -484,6 +532,9 @@ def settings(args):
     for tool, profile in args.profiles.items():
         print(tool, '按导入条件筛选', short(profile['path'], 200), profile['sha256'][:12],
               short(profile['options'], 220))
+    print('覆盖率下限', args.minimums, '· 项目下限', args.coverage_limits)
+    print('报告与源根', short(args.reports, 400), '· 测试', short(args.test_paths, 300),
+          '· 配置', short(args.test_configs, 300))
     return tool_status(args)
 
 

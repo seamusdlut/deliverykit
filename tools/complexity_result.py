@@ -7,10 +7,10 @@ from dataclasses import dataclass
 import re
 
 from review_scope import digest, lines, ranges
-from complexity_scan import PMD, RUFF
+from complexity_scan import PMD, RUFF, TEST_PMD, TEST_RUFF
 
 LIMITS = {'CC': 10, 'NLOC': 50, 'PARAM': 5}
-DIAGNOSTICS = {**RUFF, **PMD}
+DIAGNOSTICS = {**RUFF, **PMD, **TEST_RUFF, **TEST_PMD}
 
 
 def python_symbols(tree):

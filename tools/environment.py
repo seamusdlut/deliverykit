@@ -32,8 +32,12 @@ def config(path=CONFIG):
             or not all(isinstance(x, str) and x for x in [*paths.values(), *tools.values()])):
         raise ValueError('invalid host, repository or tool')
     prefs = data.get('complexity', {})
-    if not isinstance(prefs, dict) or prefs.keys() - {'auto','maxCC','lizard','ruff','pmd'}:
-        raise ValueError('complexity 仅允许 auto、maxCC、lizard、ruff、pmd')
+    minimums = {'min_line', 'min_branch', 'min_diff_line', 'min_diff_branch'}
+    if not isinstance(prefs, dict) or prefs.keys() - {'auto','maxCC','lizard','ruff','pmd', *minimums}:
+        raise ValueError('未知 complexity 配置')
+    for key in minimums & prefs.keys():
+        if type(prefs[key]) is not int or not 0 <= prefs[key] <= 100:
+            raise ValueError('complexity.' + key + ' 需要 0 至 100 的整数')
     if type(prefs.get('auto', False)) is not bool:
         raise ValueError('complexity.auto 需要布尔值')
     if type(prefs.get('maxCC', 10)) is not int or prefs.get('maxCC', 10) <= 0:

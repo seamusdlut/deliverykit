@@ -37,6 +37,10 @@ def capture(args):
     require_enabled(args)
     meta = validate(args)
     selected = written_paths(args, meta)
+    if args.test_configs:
+        from complexity_tests import extend_scope
+        extend_scope(args, meta)
+        selected = selected | set(args.test_configs)
     pairs, gaps, _, _ = collect(meta, selected)
     require(not gaps, '起点有缺口，本次归因未核实')
     return {p: (Path.cwd(), meta['head'], pairs.get(p)) for p in selected}

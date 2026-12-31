@@ -15,8 +15,9 @@ from tests.support import KitCase, ROOT, UP, OBS, NOW, cli, message
 class InstallationHostsTests(KitCase):
     def test_offline_upgrade_checks_every_local_source(self):
         with patch.object(sys, 'argv', ['bootstrap.py', 'upgrade', '--offline']), \
+                patch.object(bootstrap.env, 'exclusive'), \
                 patch.object(bootstrap, 'sync') as sync, \
-                patch('scripts.update_upstream.check') as check:
+                patch('update_upstream.check') as check:
             self.assertEqual(bootstrap.main(), 0)
         sync.assert_called_once_with(True, False)
         self.assertEqual(check.call_args_list, [call(repo, False) for repo in env.ORIGINS])

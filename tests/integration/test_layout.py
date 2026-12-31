@@ -1,6 +1,6 @@
 """Exercise public entry points and the release layout without touching the checkout."""
 import ast
-from shutil import copy2
+from shutil import copy2, copytree
 import tarfile
 
 from scripts import package
@@ -38,19 +38,46 @@ class LayoutTests(KitCase):
                 for name in imports:
                     self.assertNotRegex(name, r'^(review_scope|lib\.review)(\.|$)', str(path))
 
+    def test_discovery_ignores_data_and_reports_invalid_modules(self):
+        tests = self.project/'tests'
+        tests.mkdir()
+        copytree(ROOT/'tools', self.project/'tools')
+        for name in ('check.py', 'support.py', '__init__.py'):
+            copy2(ROOT/'tests'/name, tests/name)
+        for name in ('demo', 'eval', 'fixtures'):
+            (tests/name).mkdir()
+            (tests/name/'__init__.py').touch()
+        (tests/'demo/test_ok.py').write_text(
+            'import unittest\nclass Example(unittest.TestCase):\n    def test_ok(self): pass\n')
+        for name in ('eval', 'fixtures'):
+            (tests/name/'test_data.py').write_text('raise AssertionError("imported data")')
+            result = cli(tests/'check.py', name, fail=True)
+            self.assertIn(b'unknown test suite', result.stderr)
+        self.assertIn(b'Ran 1 test', cli(tests/'check.py').stderr)
+        (tests/'demo/test_extra.py').write_text('raise AssertionError("must not be skipped")')
+        (tests/'demo/test_extra').mkdir()
+        (tests/'demo/test_extra/__init__.py').touch()
+        conflict = cli(tests/'check.py', fail=True)
+        self.assertIn(b'shadowed test module: tests/demo/test_extra.py', conflict.stderr)
+        (tests/'demo/test_extra.py').rename(tests/'demo/extra.py')
+        (tests/'demo/test_bad-name.py').touch()
+        result = cli(tests/'check.py', 'demo', fail=True)
+        self.assertIn(b'demo/test_bad-name.py', result.stderr)
+
     def test_portable_bundle(self):
         files = list(package.sources())
         self.assertEqual(len(files), len(set(files)))
         self.assertLessEqual(set((ROOT/'tools').rglob('*.py')), set(files))
         for module in (ROOT/'tests').rglob('test_*.py'):
-            if not module.is_relative_to(ROOT/'tests/fixtures'):
+            if module.relative_to(ROOT/'tests').parts[0] not in ('fixtures', 'eval'):
                 self.assertIn(module, files)
         for path in files:
             self.assertEqual(path.resolve(), path)
             dest = self.project/path.relative_to(ROOT)
             dest.parent.mkdir(parents=True, exist_ok=True)
             copy2(path, dest)
-        for local in ('scripts/local_scratch.py', 'tests/local_scratch.py', 'tests/fixtures/private.py'):
+        for local in ('scripts/local_scratch.py', 'tests/local_scratch.py',
+                      'tests/fixtures/test_local.py', 'tests/eval/test_local.py'):
             (self.project/local).write_text('# not part of the distribution')
         cli(self.project/'tools/package.py', cwd=self.base)
         with tarfile.open(self.project/'dist/deliverykit.tar.gz') as bundle:

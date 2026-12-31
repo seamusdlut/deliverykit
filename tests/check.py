@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'tools'), str(ROOT)]
 
 from tests import support
+from paths import TEST_DATA_DIRS
 
 
 def main():
@@ -18,19 +19,27 @@ def main():
     support.LOCK = args.lock.resolve()
     start = ROOT/'tests'
     if args.suite:
-        if not args.suite.isidentifier() or not (start/args.suite/'__init__.py').is_file():
+        if (args.suite in TEST_DATA_DIRS or not args.suite.isidentifier()
+                or not (start/args.suite/'__init__.py').is_file()):
             parser.error('unknown test suite')
         start /= args.suite
-    # unittest silently skips a directory without its package marker.
-    for case in start.rglob('test_*.py'):
-        if case.is_relative_to(ROOT/'tests/fixtures'):
+    # Load exactly the validated modules, without rediscovering data packages.
+    modules = []
+    for case in sorted(start.rglob('test_*.py')):
+        if case.relative_to(ROOT/'tests').parts[0] in TEST_DATA_DIRS:
             continue
+        parts = case.relative_to(ROOT).with_suffix('').parts
+        if not all(part.isidentifier() for part in parts):
+            parser.error(f'invalid test module: {case.relative_to(ROOT)}')
+        if (case.with_suffix('')/'__init__.py').is_file():
+            parser.error(f'shadowed test module: {case.relative_to(ROOT)}')
         for folder in case.parents:
             if folder == ROOT:
                 break
             if not (folder/'__init__.py').is_file():
                 parser.error(f'missing test package marker: {folder.relative_to(ROOT)}/__init__.py')
-    suite = unittest.defaultTestLoader.discover(str(start), pattern='test_*.py', top_level_dir=str(ROOT))
+        modules.append('.'.join(parts))
+    suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
     if not suite.countTestCases():
         parser.error('no tests found')
     return not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()

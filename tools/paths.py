@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAINTENANCE_SCRIPTS = ('__init__.py', 'package.py', 'update_upstream.py')
+TEST_DATA_DIRS = ('fixtures', 'eval')
 
 
 def kit_file(path, root=ROOT):

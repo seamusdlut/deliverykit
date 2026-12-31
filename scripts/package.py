@@ -5,7 +5,7 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'tools'))
-from paths import MAINTENANCE_SCRIPTS
+from paths import MAINTENANCE_SCRIPTS, TEST_DATA_DIRS
 
 
 def sources():
@@ -16,7 +16,7 @@ def sources():
     yield ROOT/'tests/check.py'
     for pattern in ('__init__.py', 'support.py', 'test_*.py'):
         for path in sorted((ROOT/'tests').rglob(pattern)):
-            if not path.is_relative_to(ROOT/'tests/fixtures'):
+            if path.relative_to(ROOT/'tests').parts[0] not in TEST_DATA_DIRS:
                 yield path
     for folder in ('tools', 'adapters', 'skills'):
         yield from sorted((ROOT/folder).rglob('*.py'))

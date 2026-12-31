@@ -35,7 +35,7 @@ python3 -I -B tools/rule_audit.py delivery-mode
 python3 -I -B scripts/package.py
 ```
 
-新测试放入带 __init__.py 的测试包，以 test_ 开头。测试包分发 __init__.py、support.py 和 test_*.py，另含统一入口与指定合成材料。缺少包标记时测试入口报错，避免跳过整组用例。新增维护脚本时同步 tools/paths.py 中的 MAINTENANCE_SCRIPTS，该清单同时用于打包和快照。tests/check.py 统一发现，tests/support.py 维护共享夹具。tests/eval 是数据目录。集成测试从临时副本打包并解包，核对快照、入口和测试发现，不覆盖开发目录的 dist。
+新测试放入带 __init__.py 的测试包，以 test_ 开头。测试包分发 __init__.py、support.py 和 test_*.py，另含统一入口与指定合成材料。缺少包标记、模块路径含无效 Python 标识符或同一目录下的测试模块与包同名时，测试入口报错，避免漏跑用例。新增维护脚本时同步 tools/paths.py 中的 MAINTENANCE_SCRIPTS，该清单同时用于打包和快照。tests/check.py 统一发现，tests/support.py 维护共享夹具。tests/eval 和 tests/fixtures 只存放数据，不发现或分发其中的 Python 模块。集成测试从临时副本打包并解包，核对快照、入口和测试发现，不覆盖开发目录的 dist。
 
 旧的 tools/package.py、tools/update_upstream.py 和编辑前采集导入继续可用。脚本与规范的路径、内容参与快照，迁移后旧回执无法声明新版本已读。之前已安装的机器按[同步说明](../installation.md)更新启用记录。同步不会自动变更上游锁或代替宿主验收。
 

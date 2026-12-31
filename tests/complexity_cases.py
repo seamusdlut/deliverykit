@@ -1,11 +1,13 @@
 """Offline B2 fixtures. Tools return synthetic observations, never parse project code."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 KIT = Path(__file__).resolve().parents[1]
 CLI = KIT / 'tools/complexity.py'
@@ -21,10 +23,11 @@ if '--csv' in args:
     for p in map(Path,args[2:]):
         assert p.is_absolute() and Path.cwd() in p.parents
         for line,row in enumerate(p.read_text().splitlines(),1):
+            row=row.lstrip()
             if row.startswith(('def ','int ')):
                 name=row.split()[1].split('(')[0]
                 cc,nloc,param=map(int,row.split('#')[-1].split(','))
-                csv.writer(sys.stdout).writerow([nloc,cc,30,param,1,'-',p,name,name+'(\nsecret)',line,line])
+                csv.writer(sys.stdout).writerows([[nloc,cc,30,param,1,'-',p,name,name+'(\nsecret)',line,line]]*2)
 elif args[0]=='cpd':
     paths=list(Path(args[-1]).glob('*'))
     root='<pmd-cpd>'+''.join('<file path="%s"/>'%p for p in paths)
@@ -38,6 +41,9 @@ elif '--isolated' in args:
         text=p.read_text()
         if 'defined = 1' in text:continue
         for line,row in enumerate(text.splitlines(),1):
+            if 'print(x,y)' in row:
+                col=9 if 'x=1' in text else 7
+                hits.append(dict(code='F821',filename=str(p),location=dict(row=line,column=col)))
             if 'print(defined)' in row:
                 hits.extend([dict(code='F821',filename=str(p),location=dict(row=line,column=1))]*2)
     print(json.dumps(hits))
@@ -271,3 +277,98 @@ class ComplexityChecks(unittest.TestCase):
         self.write('A.java', '')
         data = self.data('--worktree')
         self.assertEqual(data['counts'], {'existing': 1, 'alert': 1, 'deleted': 1})
+
+    def test_diagnostic_identity_and_side(self):
+        self.write('old.py', 'print(defined)\n')
+        self.write('names.py', 'x=1\nprint(x,y)\n')
+        self.write('other.py', 'pass\n')
+        self.commit()
+        self.git('mv', 'old.py', 'new.py')
+        self.write('names.py', 'y=1\nprint(x,y)\n')
+        self.write('other.py', 'pass\nprint(defined)\n')
+        data = self.data('--worktree')
+        hits = data['items']
+        self.assertEqual({r['kind'] for r in hits if r['path'] in ('old.py','new.py')}, {'review'})
+        self.assertEqual({(r['column'],r['kind']) for r in hits if r['path']=='names.py'},
+                         {(9,'deleted'),(7,'alert')})
+        self.assertEqual(data['statistics']['python']['diagnostics'], {'F821':3})
+        self.assertEqual(self.data('--worktree','--path','other.py')['counts'], {'review':1})
+
+    def test_qualified_names_and_extraction(self):
+        self.write('class.py', 'class A:\n    '+function('save',25))
+        self.write('split.py', function('main',21)+'x = 1\n')
+        self.commit()
+        self.write('class.py', 'class B:\n    '+function('save',11))
+        self.write('split.py', 'def main(): return helper() #1,1,0\nx = 1\n'+function('helper',20))
+        rows = self.data('--worktree')['items']
+        self.assertEqual({r['name'] for r in rows if r['kind']=='review'}, {'A.save', 'B.save', 'main', 'helper'})
+        self.assertFalse(any(r['kind']=='improved' for r in rows))
+
+    def test_missing_linter_preserves_measurements(self):
+        self.write('x.py',function('f',10))
+        self.commit()
+        self.write('x.py',function('f',11))
+        self.tools = self.tools[:2]
+        data = self.data('--worktree',status=1)
+        self.assertEqual(data['counts'], {'gap':1,'alert':1})
+        self.assertEqual(data['functions'][0]['delta']['CC'],1)
+
+    def audited_worktree(self, status):
+        # Observe transient accesses invisible to a before/after git status check.
+        script = """import os, runpy, sys
+def audit(name, args):
+    if name != 'open' or not isinstance(args[0], str):
+        return
+    if args[0] == 'other.bin':
+        raise AssertionError('opened unrelated file')
+    if args[2] & os.O_CREAT and os.path.abspath(args[0]).startswith(os.getcwd()+'/'):
+        raise AssertionError('created a file in project')
+sys.addaudithook(audit)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+        proc = subprocess.run(
+            [sys.executable, '-IB', '-c', script, CLI, '--worktree', *self.tools],
+            cwd=self.repo, capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, status, proc.stderr)
+        return proc.stdout
+
+    def test_no_temporary_probe_in_project(self):
+        self.write('a.py', function('f', 11))
+        with patch.dict(os.environ, TMPDIR=str(self.repo)):
+            self.assertIn('临时目录', self.audited_worktree(2))
+
+    def test_read_scope(self):
+        self.write('other.bin', 'outside')
+        self.write('src/x.py', function('f', 10))
+        self.assertIn('1 函数', self.audited_worktree(0))
+
+    def test_parent_replaced_after_directory_open(self):
+        sys.path.insert(0, str(KIT / 'tools'))
+        try:
+            import complexity_scope
+        finally:
+            sys.path.pop(0)
+        self.write('src/a.py', 'inside')
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (outside / 'a.py').write_text('outside')
+        original = os.open
+
+        def swap(name, flags, **kwargs):
+            fd = original(name, flags, **kwargs)
+            if name == 'src':
+                Path('src').rename('old')
+                Path('src').symlink_to(outside, target_is_directory=True)
+            return fd
+
+        cwd = Path.cwd()
+        try:
+            os.chdir(self.repo)
+            with patch.object(os, 'open', swap):
+                self.assertEqual(complexity_scope.working_file('src/a.py'), b'inside')
+            with self.assertRaises(OSError):
+                complexity_scope.working_file('src/a.py')
+        finally:
+            os.chdir(cwd)

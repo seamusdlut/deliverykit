@@ -86,6 +86,8 @@ def measures(tool, cwd, files, records):
                 )
             )
     for data in records.values():
+        unique = {tuple(f.items()):f for f in data['functions']}
+        data['functions'] = list(unique.values())
         data['functions'].sort(
             key=lambda f: (f['line'], f['end'], f['signature'], f['CC'], f['NLOC'], f['PARAM'])
         )
@@ -116,7 +118,7 @@ def diagnostics(tool, cwd, folder, records, language, args, gaps):
             if hit['code'] not in RUFF:
                 gaps.add((data['path'], 'Ruff 解析异常，请核对语法和 Python 版本'))
             else:
-                data['diagnostics'].add((hit['code'], line, col))
+                data['diagnostics'].add((hit['code'], line, col, hit.get('message','')))
     else:
         java_diagnostics(tool, cwd, folder, records, args.java_version, gaps)
 
@@ -144,7 +146,7 @@ def java_diagnostics(tool, cwd, folder, records, version, gaps):
         for hit in file['violations']:
             require(hit['rule'] in PMD, 'unexpected rule')
             records[Path(file['filename']).name]['diagnostics'].add(
-                (hit['rule'], int(hit['beginline']), int(hit['begincolumn']))
+                (hit['rule'], int(hit['beginline']), int(hit['begincolumn']), hit.get('description',''))
             )
     require(
         not report['configurationErrors']
@@ -218,9 +220,10 @@ def scan(args, pairs, gaps):
     batches, needed = inputs(args, pairs)
     if not batches:
         return {}, [], {}
-    tmpbase = Path(tempfile.gettempdir()).resolve()
+    # gettempdir() writes a probe before returning. Validate before any write.
+    tmpbase = Path(os.environ.get('TMPDIR') or '/tmp').resolve()
     require(not tmpbase.is_relative_to(Path.cwd()), '临时目录必须在仓库外')
-    with tempfile.TemporaryDirectory(prefix='deliverykit-quality-') as tmp:
+    with tempfile.TemporaryDirectory(prefix='deliverykit-quality-', dir=str(tmpbase)) as tmp:
         cwd = Path(tmp).resolve()
         require(Path.cwd() not in cwd.parents, '临时目录必须在仓库外')
         tools, versions_used = versions(args, needed, cwd, gaps)
@@ -233,6 +236,8 @@ def scan(args, pairs, gaps):
             for task in ['lizard', lint] + (['cpd'] if args.duplicates else []):
                 tool = tools.get('pmd' if task == 'cpd' else task)
                 if not tool:
+                    for data in records.values():
+                        data.setdefault('failed', []).append(task)
                     continue
                 try:
                     if task == 'lizard':
@@ -252,5 +257,7 @@ def scan(args, pairs, gaps):
                     ElementTree.ParseError,
                     subprocess.SubprocessError,
                 ):
+                    for data in records.values():
+                        data.setdefault('failed', []).append(task)
                     gaps.add(('', lang + ' ' + task + ' 执行或解析失败，请核对版本和输入'))
     return results, sorted(groups), versions_used

@@ -169,7 +169,7 @@ def statistics(pairs, functions, items):
                 Counter(
                     r['rule']
                     for r in items
-                    if r['path'] in names and r['rule'] in DIAGNOSTICS and r['kind'] != 'deleted'
+                    if r['path'] in names and r['rule'] in DIAGNOSTICS and r['side'] == 'after'
                 )
             ),
         )
@@ -191,6 +191,8 @@ def describe(item, detail=False):
     if 'tokens' in item:
         value = str(item['tokens']) + ' tokens'
     loc = location(item, detail)
+    if item.get('side') == 'before':
+        loc = '旧版 '+loc
     name = short(item.get('name', ''), 300 if detail else 30)
     row = ' '.join(
         filter(None, [item['id'], LABELS[item['kind']], item['rule'], value, loc, name, item['reason']])

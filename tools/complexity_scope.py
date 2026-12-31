@@ -70,35 +70,57 @@ def blobs(ids):
 
 
 def working_file(name):
+    # Anchor each component to its parent descriptor. A concurrent rename
+    # cannot redirect the next open through a replacement symlink.
     path = Path(name)
-    for parent in reversed(path.parents):
-        if parent != Path('.') and (parent.is_symlink() or (parent / '.git').exists()):
-            raise OSError('unsafe path')
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    directory = os.open('.', flags | os.O_DIRECTORY)
     try:
-        mode = path.lstat().st_mode
-    except (FileNotFoundError, NotADirectoryError):
-        return None
-    if stat.S_ISDIR(mode):
-        return None
-    if not stat.S_ISREG(mode):
-        raise OSError('not regular')
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as src:
-        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+        for part in path.parts[:-1]:
+            child = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
+            os.close(directory)
+            directory = child
+            try:
+                os.stat('.git', dir_fd=directory, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            raise OSError('nested repository')
+        mode = os.stat(path.name, dir_fd=directory, follow_symlinks=False).st_mode
+        if stat.S_ISDIR(mode):
+            return None
+        if not stat.S_ISREG(mode):
             raise OSError('not regular')
-        return src.read()
+        with os.fdopen(os.open(path.name, flags, dir_fd=directory), 'rb') as src:
+            if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+                raise OSError('not regular')
+            return src.read()
+    except FileNotFoundError:
+        return None
+    finally:
+        os.close(directory)
 
 
 def workspace(selected, left, gaps, algo):
     names = set(left)
+    indexed = {}
     for row in paths(git('ls-files', '-t', '--stage', '-z', '--', *selected)):
         meta, name = row.split('\t', 1)
-        tag, mode, _, stage = meta.split()
+        tag, mode, oid, stage = meta.split()
         require(tag != 'S' and stage == '0', '索引条目无法可靠读取')
         if mode == '160000':
             gaps.add((name, '子模块未扫描'))
         names.add(name)
-    names.update(paths(git('ls-files', '--others', '--exclude-standard', '-z', '--', *selected)))
-    return read_files(names, left, gaps, algo)
+        indexed[name] = oid
+    extra = paths(git('ls-files', '--others', '--exclude-standard', '-z', '--', *selected))
+    names.update(extra)
+    # Only metadata is needed to distinguish unrelated edits from an empty diff.
+    dirty = set(paths(git('diff-files','--name-only','--no-ext-diff','--no-textconv',
+                          '--ignore-submodules=all','-z','--',*selected)))
+    dirty.update(extra)
+    dirty.update(n for n in names if indexed.get(n)!=left.get(n,('',None))[1])
+    sources = {n for n in names if n.endswith(('.py','.java','/'))}
+    right,contents = read_files(sources, left, gaps, algo)
+    return right,contents,bool(dirty-sources),bool(names)
 
 
 def read_files(names, left, gaps, algo):
@@ -188,18 +210,21 @@ def collect(meta):
     gaps = set()
     left = tree(meta['base'], selected) if meta['base'] else {}
     work = meta['mode'] == 'worktree'
+    unrelated = False
     if work:
         algo = 'sha1' if len(meta['head']) == 40 else 'sha256'
-        right, contents = workspace(selected, left, gaps, algo)
+        right, contents, unrelated, matched = workspace(selected, left, gaps, algo)
+        left = {k:v for k,v in left.items() if k.endswith(('.py','.java'))}
     else:
         right, contents = tree(meta['head'], selected), {}
+        matched = bool(left or right)
     changes = candidates(meta, left, right, gaps)
     pairs = load_pairs(changes, contents, gaps)
     empty = (
         '路径无匹配，请核对目录'
-        if selected and not (left or right)
+        if selected and not matched
         else '没有适用的 Python 或 Java 源码'
-        if changes or meta['mode'] == 'snapshot'
+        if changes or unrelated or meta['mode'] == 'snapshot'
         else '所选路径无净变化'
         if selected
         else '无净变化'

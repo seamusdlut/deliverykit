@@ -5,11 +5,23 @@ from collections import defaultdict
 from dataclasses import dataclass
 import re
 
-from review_scope import lines, ranges
+from review_scope import digest, lines, ranges
 from complexity_scan import PMD, RUFF
 
 LIMITS = {'CC': 10, 'NLOC': 50, 'PARAM': 5}
 DIAGNOSTICS = {**RUFF, **PMD}
+
+
+def python_symbols(tree):
+    """Walk lexical owners without treating equal method names as equal definitions."""
+    stack = [(tree, ())]
+    while stack:
+        node, owners = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node, owners
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            owners = (*owners, node.name)
+        stack.extend((child, owners) for child in ast.iter_child_nodes(node))
 
 
 def coverage(path, content, functions, gaps):
@@ -21,13 +33,15 @@ def coverage(path, content, functions, gaps):
             gaps.add((path, '本机 Python 无法核实函数范围，请核对解释器版本'))
             return
         starts = {f['line']: f for f in functions}
-        for node in ast.walk(parsed):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
+        for node, owners in python_symbols(parsed):
             if node.lineno not in starts:
                 gaps.add((path, 'Python 函数未测量'))
-            elif node.decorator_list:
-                starts[node.lineno]['decorator_line'] = node.decorator_list[0].lineno
+                continue
+            f = starts[node.lineno]
+            f['signature'] = digest([owners, f['signature']])
+            f['name'] = '.'.join((*owners, node.name))
+            if node.decorator_list:
+                f['decorator_line'] = node.decorator_list[0].lineno
     else:
         for record in re.findall(rb'\brecord\s+([\w$]+)\s*(?:<[^{}]*>)?\s*\(', content):
             if re.search(rb'\b' + re.escape(record) + rb'\s*\{', content):
@@ -64,6 +78,8 @@ class Context:
     lost: bool
     gained: bool
     uncertain: bool = False
+    diagnostic_gap: bool = False
+    added_names: frozenset = frozenset()
 
     def status(self, before, after, ambiguous):
         if self.snapshot:
@@ -79,7 +95,7 @@ class Context:
     def diagnostic(self, old, new):
         if self.snapshot:
             return 'observe'
-        if self.uncertain or max(len(old), len(new)) > 1:
+        if self.diagnostic_gap or max(len(old), len(new)) > 1:
             return 'review'
         if not new:
             return 'deleted'
@@ -106,6 +122,14 @@ def shares_block(f, regions, extras):
     )
 
 
+def calls_new_helper(function, source, added):
+    # Heuristic only: a reference warrants review, never an automatic mapping.
+    if not added:
+        return False
+    body = b''.join(lines(source)[function['line'] - 1 : function['end']])
+    return any(name in added for name in re.findall(rb'([\w$]+)\s*\(', body))
+
+
 def compare_functions(ctx, path, pair, sides):
     blocks = changed(pair)
     old, new = [group_functions(side) for side in sides]
@@ -113,13 +137,18 @@ def compare_functions(ctx, path, pair, sides):
         [f for k in side.keys() - other.keys() for f in side[k]] for side, other in [(old, new), (new, old)]
     ]
     for a, b, ambiguous in matches(old, new):
-        if not ctx.snapshot and not any(f and intersects(f, r) for f, r in zip((a, b), blocks)):
+        if ambiguous and not ctx.snapshot and not any(
+            f and intersects(f, r) for f, r in zip((a, b), blocks)
+        ):
+            continue
+        if a and b and not any(intersects(f, r) for f, r in zip((a, b), blocks)):
             continue
         status = ctx.status(a, b, ambiguous)
         if (
             status == 'matched'
             and a['CC'] > b['CC']
-            and any(shares_block(*vals) for vals in zip((a, b), blocks, extras))
+            and (any(shares_block(*vals) for vals in zip((a, b), blocks, extras))
+                 or calls_new_helper(b, pair[1], ctx.added_names))
         ):
             status = 'review'
         delta = {k: b[k] - a[k] if status == 'matched' else None for k in LIMITS}
@@ -176,13 +205,17 @@ def compare_diagnostics(ctx, path, pair, sides):
     groups = defaultdict(lambda: [[], []])
     for side, data in enumerate(sides):
         source = lines(pair[side] or b'')
-        for code, line, col in sorted(data.get('diagnostics', ())):
+        for code, line, col, message in sorted(data.get('diagnostics', ())):
             symbols = tuple(f['signature'] for f in data['functions'] if f['line'] <= line <= f['end'])
-            evidence = source[line - 1].strip() if 0 < line <= len(source) else b''
-            groups[code, symbols, evidence][side].append((line, col))
-    for (code, _, _), (old, new) in groups.items():
+            # Distinguish separate references on one line; indentation alone may shift.
+            raw = source[line - 1] if 0 < line <= len(source) else b''
+            position = col - (len(raw) - len(raw.lstrip()))
+            groups[code, symbols, raw.strip(), position, message][side].append((line, col))
+    for (code, _, _, _, _), (old, new) in groups.items():
         kind = ctx.diagnostic(old, new)
-        if kind == 'alert' and pair[0] is None and (ctx.restricted or ctx.lost):
+        if kind == 'alert' and (ctx.restricted or (pair[0] is None and ctx.lost)):
+            kind = 'review'
+        if kind == 'deleted' and pair[1] is None and (ctx.restricted or ctx.gained):
             kind = 'review'
         for line, col in new or old:
             yield finding(
@@ -191,38 +224,47 @@ def compare_diagnostics(ctx, path, pair, sides):
                 path,
                 line,
                 DIAGNOSTICS[code],
+                side='after' if new else 'before',
                 column=col,
                 previous_line=old[0][0] if len(old) == 1 else None,
             )
 
 
-def unmatched(pairs, records, side):
-    for path in pairs:
-        a, b = [records.get((path, i), {}) for i in (side, 1 - side)]
-        if group_functions(a).keys() - group_functions(b).keys():
-            return True
-    return False
+def comparison_context(args, names, records):
+    lost = gained = False
+    added = set()
+    for path in names:
+        a, b = [records.get((path, i), {}) for i in (0, 1)]
+        old, new = group_functions(a), group_functions(b)
+        if (a and not b) or old.keys() - new.keys():
+            lost = True
+        if (b and not a) or new.keys() - old.keys():
+            gained = True
+        for key in new.keys() - old.keys():
+            for f in new[key]:
+                added.add(re.split(r'::|\.', f['name'])[-1].encode())
+    return Context(args.snapshot, bool(args.path), lost, gained, added_names=frozenset(added))
 
 
 def classify(args, pairs, records, gaps):
     functions, items = [], []
+    broken = {p for p, _ in gaps if p}
+    analysis_gaps = set()
     for (path, side), data in records.items():
-        coverage(path, pairs[path][side], data['functions'], gaps)
-    broken = {p for p, _ in gaps}
-    failed = [msg for p, msg in gaps if not p]
+        coverage(path, pairs[path][side], data['functions'], analysis_gaps)
+    gaps.update(analysis_gaps)
+    measurement_gaps = broken | {p for p, _ in analysis_gaps}
+    drift = ('', '工作区读取期间变化，需重新扫描') in gaps
     contexts = {}
     for suffix in ('.py', '.java'):
         names = [name for name in pairs if name.endswith(suffix)]
-        contexts[suffix] = Context(
-            args.snapshot, bool(args.path), unmatched(names, records, 0), unmatched(names, records, 1)
-        )
+        contexts[suffix] = comparison_context(args, names, records)
     for path, pair in pairs.items():
         ctx = contexts['.py' if path.endswith('.py') else '.java']
         sides = [records.get((path, i), {}) for i in (0, 1)]
-        prefixes = ('python', 'ruff') if path.endswith('.py') else ('java', 'pmd')
-        ctx.uncertain = path in broken or any(
-            msg.startswith(('lizard', '工作区') + prefixes) for msg in failed
-        )
+        failures = {task for side in sides for task in side.get('failed', ())}
+        ctx.uncertain = path in measurement_gaps or drift or 'lizard' in failures
+        ctx.diagnostic_gap = path in broken or drift or bool(failures & {'ruff', 'pmd'})
         for row in compare_functions(ctx, path, pair, sides):
             functions.append(row)
             items.extend(metric_items(row))

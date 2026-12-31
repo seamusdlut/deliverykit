@@ -45,17 +45,25 @@ def invoke(tool, cwd, *params):
     )
 
 
+def configured_tool(args, name):
+    value = getattr(args, name)
+    if not value:
+        return None
+    try:
+        tool = Path(env.executable(name, None, {'tools': {name: value}}))
+        if Path.cwd() not in tool.resolve().parents and Path.cwd() not in tool.absolute().parents:
+            return tool
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
 def versions(args, needed, cwd, gaps):
     tools, result = {}, {}
     for name in sorted(needed):
-        value = getattr(args, name)
         try:
-            require(value, 'missing')
-            tool = Path(env.executable(name, None, {'tools': {name: value}}))
-            require(
-                Path.cwd() not in tool.resolve().parents and Path.cwd() not in tool.absolute().parents,
-                'unsafe',
-            )
+            tool = configured_tool(args, name)
+            require(tool, 'missing or unsafe tool')
             proc = invoke(tool, cwd, '--version')
             match = re.search(
                 rb'(?im)^(?:(ruff|pmd|lizard)\s+)?(\d+\.\d+(?:\.\d+)?[^\s]*)',

@@ -12,7 +12,7 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 **想审当前分支？** 只看结论用 `cr`，希望 AI 同时修复并复验用 `cr-fix`。[查看完整写法](#当前分支快捷指令)。
 
-**想在本地检查 Python 或 Java？** [检查工作区、分支、存量模块或 AI 写完的代码](docs/local-complexity.md#检查范围与执行时机)。支持[按需安装工具和按项目设置规则](docs/local-complexity.md#工具安装和项目规范)。delivery-mode 的生成后检查默认关闭，可单次说「写完后检查这次改动」。
+**想在本地检查 Python 或 Java？** [检查工作区、分支、存量模块或 AI 写完的代码](docs/local-complexity.md#检查范围与执行时机)。支持[按需安装工具和按项目设置规则](docs/local-complexity.md#工具安装和项目规范)。delivery-mode 仅在本人明确开启后执行[生成后检查](docs/local-complexity.md#生成后检查)。可按项目启用，手动扫描独立使用。
 
 ### 从想法到交付
 

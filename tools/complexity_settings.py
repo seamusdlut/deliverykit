@@ -57,7 +57,7 @@ def configure(argv):
         if args.max_cc is not None:
             prefs['maxCC'] = threshold(args.max_cc)
         save_json(env.CONFIG, settings)
-    print('已更新本机设置。自动检查偏好', '开' if prefs.get('auto') else '关')
+    print('已更新本机设置。自动检查默认值', '开' if prefs.get('auto') else '关')
 
 
 def restrictions(filename):
@@ -65,6 +65,7 @@ def restrictions(filename):
     require(path.is_file() and Path.cwd() not in path.parents, '--config 请指定仓库外 JSON')
     data = json.loads(path.read_text(encoding='utf8'), object_pairs_hook=unique)
     require(isinstance(data, dict) and 'profiles' not in data, '请通过 project 导入工具规则')
+    require('auto' not in data, '--config 不接受自动检查开关')
     return validate_profile(data)
 
 
@@ -85,10 +86,22 @@ def apply_limits(args, repo, once, prefs):
     args.max_cc = args.limits['CC']
 
 
+def preferences(skip=False):
+    if skip:
+        return {}, {}
+    return env.config().get('complexity', {}), load(project_file())
+
+
+def auto_enabled(prefs, repo):
+    return repo.get('auto', prefs.get('auto', False)) is True
+
+
 def apply_settings(args):
-    prefs = {} if args.no_personal else env.config().get('complexity', {})
-    args.auto = prefs.get('auto', False)
-    repo = {} if args.no_personal or args.action in ('list', 'revoke') else load(project_file())
+    prefs, repo = preferences(args.no_personal or args.action in ('list', 'revoke'))
+    args.auto = auto_enabled(prefs, repo)
+    args.auto_source = '项目' if 'auto' in repo else '本机' if 'auto' in prefs else '默认'
+    if args.after_edit and not args.auto:
+        return
     once = restrictions(args.config) if args.config is not None else {}
     args.profiles = repo.get('profiles', {})
     args.ruff_toml = ruff_toml(args.profiles['ruff']['options']) if 'ruff' in args.profiles else None
@@ -122,6 +135,7 @@ def project(argv):
         parser.add_argument('--max-' + rule.lower(), dest=METRICS[rule], type=int)
     parser.add_argument('--path', dest='paths', action='append')
     parser.add_argument('--exclude', action='append')
+    parser.add_argument('--auto', choices=['on', 'off', 'inherit'], help='本项目启用、关闭或沿用本机偏好')
     parser.add_argument('--ruff-config')
     parser.add_argument('--pmd-config')
     parser.add_argument('--reset', action='store_true', help='先恢复本项目默认设置')
@@ -138,6 +152,10 @@ def project(argv):
         for key in (*METRICS.values(), 'paths', 'exclude'):
             if getattr(args, key) is not None:
                 data[key] = getattr(args, key)
+        if args.auto == 'inherit':
+            data.pop('auto', None)
+        elif args.auto:
+            data['auto'] = args.auto == 'on'
         profiles = data.setdefault('profiles', {})
         for tool in ('ruff', 'pmd'):
             name = getattr(args, tool + '_config')

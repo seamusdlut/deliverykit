@@ -117,7 +117,7 @@ class ComplexityChecks(unittest.TestCase):
 
     def cli(self, *args, status=0, stdin=None):
         command = [*args, *self.tools] if args[0] in ('configure', 'decision') else [*self.tools, *args]
-        if args[0] in ('project', 'install'):
+        if args[0] in ('project', 'install', 'auto-status'):
             command = list(args)
         proc = subprocess.run(
             [sys.executable, '-IB', self.script, *command], cwd=self.repo, capture_output=True, text=True, input=stdin,
@@ -604,12 +604,16 @@ args=sys.argv[1:]"""))
         args = ['--worktree', '--path', 'x.py', '--path', 'Y.java', '--after-edit']
         self.assertIn('未扫描', self.cli(*args, 'auto'))
         self.assertFalse(calls.exists())
+        self.assertIn('未扫描', self.cli(*args, 'once'))
+        self.assertFalse(calls.exists())
+        self.cli('configure', '--auto', 'on', '--write')
         data = self.data(*args, 'once')
         self.assertEqual(set(data['versions']), {'pmd', 'lizard', 'ruff'})
         self.assertEqual(data['thresholds']['CC'], 15)
         self.assertEqual({r['path'] for r in data['items']}, {'x.py', 'Y.java'})
         self.assertEqual({r['kind'] for r in data['items']}, {'review'})
         before = calls.read_bytes()
+        self.cli('configure', '--auto', 'off', '--write')
         self.assertIn('未扫描', self.cli(*args, 'auto'))
         self.assertEqual(before, calls.read_bytes())
         self.assertIn('print(defined)', (self.repo/'x.py').read_text())
@@ -626,6 +630,7 @@ args=sys.argv[1:]"""))
         self.cli('--worktree', '--after-edit', 'auto', status=2)
 
     def test_dirty_start(self):
+        self.cli('configure', '--auto', 'on', '--write')
         self.write('x.py', function('f', 15))
         self.commit()
         self.write('x.py', function('f', 8))
@@ -656,6 +661,7 @@ print(render(args, report(args, {})[0]))
             self.assertIn(value, result)
 
     def test_personal_git_ignores(self):
+        self.cli('configure', '--auto', 'on', '--write')
         calls = self.count_tools()
         self.write('private.py', function('internal', 17))
         self.write('kept.py', function('public', 11))
@@ -693,6 +699,7 @@ print(render(args, report(args, {})[0]))
         self.assertEqual(self.data('--worktree')['counts'], {'review': 2})
 
     def test_after_edit_decision(self):
+        self.cli('configure', '--auto', 'on', '--write')
         self.write('f.py', function('f', 18))
         scan = ['--worktree', '--after-edit', 'once', '--path', 'f.py']
         self.decide(self.data(*scan), *scan)
@@ -716,6 +723,7 @@ print(render(args, report(args, {})[0]))
         self.assertEqual(self.data('--snapshot', '--no-personal')['statistics']['python']['files'], 3)
         self.write('src/gen/x.py', function('skip', 35))
         self.assertFalse(self.data('--worktree')['items'])
+        self.cli('configure', '--auto', 'on', '--write')
         self.cli('--worktree', '--after-edit', 'once', '--path', 'src/gen/x.py', status=2)
         self.cli('--worktree', '--path', 'other', status=2)
         self.git('clone', '-q', str(self.repo), self.root / 'second')
@@ -854,3 +862,66 @@ with patch.object(installer, 'provision', side_effect=OSError('offline')):
                 self.decide(data, '--worktree')
             else:
                 self.assertEqual(data['quiet'], 0 if ignore else 1)
+
+    def test_after_edit_opt_in(self):
+        calls = self.count_tools()
+        self.write('a.py', function('f', 18))
+        scan = ['--worktree', '--after-edit', 'auto', '--path', 'a.py']
+        self.assertEqual(self.cli('auto-status').strip(), 'off')
+        self.cli('project', '--max-cc', '14', '--write')
+        with patch.dict(os.environ, GIT_DIR='invalid'):
+            self.assertEqual(self.data(*scan), {'skipped': 'disabled'})
+        self.assertFalse(calls.exists())
+        self.cli('project', '--auto', 'on', '--write')
+        other = self.root / 'other'
+        self.git('clone', '-q', str(self.repo), other)
+        original, self.repo = self.repo, other
+        self.assertEqual(self.cli('auto-status').strip(), 'off')
+        self.repo = original
+        self.assertEqual(self.cli('auto-status').strip(), 'on')
+        self.assertTrue(self.data(*scan)['items'])
+        self.cli('configure', '--auto', 'on', '--write')
+        self.cli('project', '--auto', 'off', '--write')
+        before = calls.read_bytes()
+        self.assertEqual(self.cli('auto-status').strip(), 'off')
+        self.assertIn('未扫描', self.cli(*scan))
+        self.assertEqual(before, calls.read_bytes())
+        self.assertTrue(self.data('--worktree')['items'])
+        self.cli('project', '--auto', 'inherit', '--write')
+        self.assertEqual(self.cli('auto-status').strip(), 'on')
+        self.assertIn('未扫描', self.cli(*scan, '--no-personal'))
+        self.cli('configure', '--auto', 'off', '--write')
+        self.assertEqual(self.cli('auto-status').strip(), 'off')
+
+    def test_after_edit_no_tools(self):
+        self.tools = []
+        self.cli('configure', '--auto', 'on', '--write')
+        self.write('a.py', function('f', 18))
+        scan = ['--worktree', '--after-edit', 'auto', '--path', 'a.py']
+        self.assertIn('未扫描', self.cli(*scan, status=1))
+        self.tools = ['--pmd', self.tool, '--ruff', self.root / 'missing']
+        self.assertEqual(self.data(*scan, status=1), {'skipped': 'missing-tools'})
+        self.tools = ['--lizard', self.tool]
+        data = self.data(*scan, status=1)
+        self.assertEqual(data['versions'], {'lizard': '1.2.3'})
+        self.assertEqual(data['counts']['gap'], 1)
+
+    def test_after_edit_recheck(self):
+        self.cli('configure', '--auto', 'on', '--write')
+        code = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from complexity import options, report, configure
+from complexity_edit import capture
+args = options(['--worktree', '--after-edit', 'once', '--path', 'x.py'])
+configure(['--auto', 'off', '--write'])
+for operation in (capture, report):
+    try:
+        operation(args)
+    except ValueError as error:
+        assert '未启用' in str(error)
+    else:
+        raise AssertionError('stale opt-in')
+"""
+        subprocess.run([sys.executable, '-IB', '-c', code, self.script.parent], cwd=self.repo,
+                       env=dict(os.environ, HOME=str(self.root)), check=True)

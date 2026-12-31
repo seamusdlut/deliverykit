@@ -3,8 +3,24 @@
 import hashlib
 from pathlib import Path
 
+from complexity_scan import configured_tool
+from complexity_settings import auto_enabled, preferences
 from complexity_scope import collect, tree, validate
 from review_scope import require, digest
+
+
+class MissingEditTools(ValueError):
+    pass
+
+
+def require_enabled(args):
+    # In-memory hosts can keep args across edits. Honour a later opt-out.
+    require(args.after_edit and args.auto and auto_enabled(*preferences()), '未启用生成后检查')
+    tools = {'lizard'}
+    for path in args.written:
+        tools.add('ruff' if path.endswith('.py') else 'pmd')
+    if not any(configured_tool(args, name) for name in tools):
+        raise MissingEditTools('无可用的扫描工具，未扫描')
 
 
 def written_paths(args, meta):
@@ -18,7 +34,7 @@ def written_paths(args, meta):
 
 def capture(args):
     """Call before first write. Use a fresh namespace for each added file."""
-    require(args.after_edit and (args.auto or args.after_edit == 'once'), '未启用生成后检查')
+    require_enabled(args)
     meta = validate(args)
     selected = written_paths(args, meta)
     pairs, gaps, _, _ = collect(meta, selected)

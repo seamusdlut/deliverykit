@@ -15,9 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_scope import commit, digest, git, require
 from complexity_scope import collect, validate, select_paths
 import complexity_decisions as decisions
-from complexity_edit import compare_start, written_paths
+from complexity_edit import compare_start, written_paths, require_enabled, MissingEditTools
 from complexity_project import check_rules
-from complexity_settings import apply_settings, configure, project, TOOLS
+from complexity_settings import apply_settings, auto_enabled, configure, preferences, project, TOOLS
 from complexity_scan import PMD, RUFF, scan, isolated_directory, versions
 from complexity_result import classify, finding, LIMITS, DIAGNOSTICS
 
@@ -45,7 +45,7 @@ def options(argv=None):
 def scan_parser(decision):
     p = argparse.ArgumentParser(
         description='本地 Python / Java 质量自查',
-        epilog='工具安装 install，项目规范 project，本机设置 configure，记录管理 decision。各命令支持 --help。',
+        epilog='生成后开关 auto-status，工具安装 install，项目规范 project，本机设置 configure，记录管理 decision。各命令支持 --help。',
         allow_abbrev=False,
     )
     if decision:
@@ -76,7 +76,7 @@ def scan_parser(decision):
         mode.add_argument('--settings', action='store_true', help='查看生效设置，不读取源码')
         p.add_argument('--probe', action='store_true', help='查看设置时执行已配置工具的版本命令')
         p.add_argument('--interactive', action='store_true', help='保留一次测量，逐行查询，exit 结束')
-    p.add_argument('--after-edit', choices=['auto', 'once'], help='生成后按偏好或单次请求检查写入文件')
+    p.add_argument('--after-edit', choices=['auto', 'once'], help='仅显式开启后检查写入文件，once 为兼容别名')
     add_queries(p)
     return p
 
@@ -182,7 +182,8 @@ def priority(row):
 
 def report(args, start=None):
     generated = args.after_edit
-    require(not generated or generated == 'once' or args.auto, '未启用生成后检查')
+    if generated:
+        require_enabled(args)
     meta = validate(args)
     check_rules(args.profiles, meta)
     written = written_paths(args, meta) if generated else ()
@@ -476,7 +477,7 @@ def interactive(args, data):
 
 def settings(args):
     validate(args)
-    print('自动检查', '开' if args.auto else '关', '· 范围', short(','.join(args.path) or '全仓', 500))
+    print('自动检查', '开' if args.auto else '关', args.auto_source, '· 范围', short(','.join(args.path) or '全仓', 500))
     print('CC', short(args.max_cc, 32), args.cc_source, '· NLOC', args.limits['NLOC'], '· PARAM', args.limits['PARAM'],
           '·', args.python_version, args.java_version, '· 固定诊断', *fixed_rules(args))
     print('项目上限', args.project_limits or '未设置', '· 排除', short(','.join(args.exclude) or '无', 300))
@@ -515,6 +516,9 @@ def tool_candidate(name):
 
 def main():
     argv = sys.argv[1:]
+    if argv == ['auto-status']:
+        print('on' if auto_enabled(*preferences()) else 'off')
+        return 0
     if argv[:1] == ['install']:
         from complexity_install import install
         return install(argv[1:])
@@ -527,10 +531,14 @@ def main():
         return handle_decision(args)
     if args.settings:
         return settings(args)
-    if args.after_edit == 'auto' and not args.auto:
-        print('自动检查关闭，未扫描')
+    if args.after_edit and not args.auto:
+        print(json.dumps({'skipped': 'disabled'}) if args.json else '自动检查关闭，未扫描')
         return 0
-    data, _ = report(args)
+    try:
+        data, _ = report(args)
+    except MissingEditTools as error:
+        print(json.dumps({'skipped': 'missing-tools'}) if args.json else str(error))
+        return 1
     print(render(args, data), flush=True)
     if args.interactive:
         interactive(args, data)

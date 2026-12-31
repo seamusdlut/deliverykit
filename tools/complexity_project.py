@@ -120,7 +120,8 @@ def validate_rules(profiles):
 
 def validate_profile(data):
     require(isinstance(data, dict) and data.get('root') == str(Path.cwd()), 'root 必须为当前仓库规范绝对路径')
-    require(data.keys() <= {'root', 'paths', 'exclude', 'profiles', *METRICS.values()}, '未知项目配置字段')
+    require(data.keys() <= {'root', 'paths', 'exclude', 'profiles', 'auto', *METRICS.values()}, '未知项目配置字段')
+    require(type(data.get('auto', False)) is bool, '项目 auto 需要布尔值')
     for key in METRICS.values():
         if key in data:
             require(type(data[key]) is int and data[key] > 0, key + ' 请使用正整数')

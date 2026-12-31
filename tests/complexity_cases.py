@@ -1453,3 +1453,68 @@ args=sys.argv[1:]"""))
         self.assertFalse(data['coverage']['python']['confirmed'])
         self.assertFalse(any(i['rule'] == 'COVERAGE' for i in data['items']))
         self.assertIn('重新导入', str(data['coverage']))
+
+    def test_branch_review_edit_scope(self):
+        self.cli('project', '--auto', 'on', '--coverage-json', 'report.json', '--python-root', '.', '--write')
+        self.write('src/x.py', function('f', 12))
+        code = """
+import os, sys, json
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+from complexity import options, report, project
+from complexity_edit import capture
+
+def rejected(args):
+    with patch('complexity.collect', side_effect=AssertionError('report read sources')), \\
+         patch('complexity_edit.collect', side_effect=AssertionError('capture read sources')):
+        for operation in (capture, report):
+            try:
+                operation(args)
+            except ValueError as error:
+                assert '重新' in str(error), str(error)
+            else:
+                raise AssertionError('accepted stale scope')
+
+argv = sys.argv[2:]
+args = options(argv + ['--confirm-coverage'])
+assert 'src/x.py' in capture(args)
+project(['--coverage-json', '-', '--write'])
+rejected(args)
+config = Path.cwd().parent/'once.json'
+config.write_text(json.dumps(dict(root=str(Path.cwd()))))
+args = options(argv + ['--config', str(config)])
+config.write_text(json.dumps(dict(root=str(Path.cwd()), exclude=['src'])))
+rejected(args)
+args = options(argv)
+project(['--exclude', 'src', '--write'])
+rejected(args)
+args = options(argv)
+os.chdir(Path.cwd().parent/'other')
+rejected(args)
+"""
+        other = self.root / 'other'
+        other.mkdir()
+        self.cli('configure', '--auto', 'on', '--write')
+        subprocess.run([sys.executable, '-IB', '-c', code, self.script.parent, *self.tools,
+                        '--worktree', '--after-edit', 'auto', '--path', 'src/x.py'],
+                       cwd=self.repo, env=dict(os.environ, HOME=str(self.root)), check=True,
+                       stdout=subprocess.PIPE)
+
+    def test_branch_review_maven_check_scope(self):
+        rules = ('<rules><rule><limits><limit><counter>LINE</counter><minimum>0.95</minimum>'
+                 '</limit></limits></rule></rules>')
+        filters = '<excludes><exclude>dto/**</exclude></excludes>'
+        other = '<haltOnFailure>true</haltOnFailure>'
+        for plugin, local, expected in [(filters, rules, 80), (rules, filters, 80), (rules, other, 95),
+                                        (other, rules, 95), (rules, rules, 80), (rules, '<skip>true</skip>', 80)]:
+            with self.subTest(plugin=plugin, local=local):
+                self.write('pom.xml', f"""<project><build><plugins><plugin>
+                <groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId>
+                <configuration>{plugin}</configuration><executions><execution><goals><goal>check</goal></goals>
+                <configuration>{local}</configuration></execution></executions></plugin></plugins></build></project>""")
+                preview = self.cli('project', '--import-coverage', '--write')
+                self.assertIn(f'min_line {expected}%', preview)
+                profile = json.loads(Path(self.cli('project').strip()).read_text())
+                limits = profile['coverage_imports']['jacoco']['limits']
+                self.assertEqual(limits, {'min_line': 95} if expected == 95 else {})

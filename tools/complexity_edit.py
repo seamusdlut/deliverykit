@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 
 from complexity_scan import configured_tool
-from complexity_settings import auto_enabled, preferences
+from complexity_settings import verify_edit_settings
 from complexity_scope import collect, tree, validate
 from review_scope import require, digest
 
@@ -14,8 +14,7 @@ class MissingEditTools(ValueError):
 
 
 def require_enabled(args):
-    # In-memory hosts can keep args across edits. Honour a later opt-out.
-    require(args.after_edit and args.auto and auto_enabled(*preferences()), '未启用生成后检查')
+    verify_edit_settings(args)
     tools = {'lizard'}
     for path in args.written:
         tools.add('ruff' if path.endswith('.py') else 'pmd')

@@ -98,10 +98,20 @@ def python_binding(name, raw, spec):
     return literal(base, output.get('output', 'coverage.json')), str(base)
 
 
-def check_limits(config, spec):
-    for rule in config.findall('rules/rule'):
+def check_limits(configs, spec):
+    # Check scope at both levels. Leave Maven's rule merging to the project.
+    rules = [node for config in configs for node in config.findall('rules')]
+    if not rules:
+        return
+    if len(rules) != 1 or any(config.find(k) is not None for config in configs for k in ('includes', 'excludes')):
+        spec['notes'].append('多层规则或过滤阈值沿用项目检查')
+        return
+    if any(config.findtext('skip', 'false').strip().lower() != 'false' for config in configs):
+        spec['notes'].append('check 可能跳过，阈值沿用项目检查')
+        return
+    for rule in rules[0].findall('rule'):
         if (rule.findtext('element', 'BUNDLE').strip() != 'BUNDLE'
-                or any(node.find(k) is not None for node in (rule, config) for k in ('includes', 'excludes'))):
+                or any(rule.find(k) is not None for k in ('includes', 'excludes'))):
             spec['notes'].append('分组或过滤阈值沿用项目检查')
             continue
         for limit in rule.findall('limits/limit'):
@@ -146,8 +156,7 @@ def maven_binding(name, raw, spec):
             spec['notes'].append('includes 需手动核对')
     for execution, goals in executions:
         if 'check' in goals:
-            for config in execution.findall('configuration') or plugin.findall('configuration'):
-                check_limits(config, spec)
+            check_limits(plugin.findall('configuration') + execution.findall('configuration'), spec)
     spec['notes'].append('仅当前 POM 字面值，继承和 profile 请核对')
     folder = literal(base, output.replace('${project.build.directory}', build))
     return str(Path(folder) / 'jacoco.xml'), root

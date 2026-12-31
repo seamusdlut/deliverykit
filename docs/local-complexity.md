@@ -195,7 +195,7 @@ auto-status 只读个人设置，不读源码、不运行 Git 或扫描工具。
 qc --worktree --after-edit auto --path src/a.py --path src/B.java
 ```
 
-能跨编辑保留内存的本地 Python 宿主可从可信 KIT 的 tools 目录导入下列接口。先用 auto-status 核实开关。每个文件只保留第一次 capture 的起点，修复时新涉及的文件也在写入前补录。两次 report 之间核对候选与 HEAD 一致。补充比较只看起点已有改动的文件，不读写个人处置。仅把 render 的限长文本交给模型。并发改写使起点失效时从 start 删除对应条目。仅支持一次性命令的宿主仍可执行上面的工作区检查，已有改动且缺少起点时标明归因未核实。
+能跨编辑保留内存的本地 Python 宿主可从可信 KIT 的 tools 目录导入下列接口。先用 auto-status 核实开关。capture 和 report 在读取源码前复核仓库根目录、开关、本机偏好、项目设置和单次配置。仓库或设置变化时停止复用旧参数，重新核对授权范围并调用 options，不能补造编辑起点。每个文件只保留第一次 capture 的起点，修复时新涉及的文件也在写入前补录。两次 report 之间核对候选与 HEAD 一致。补充比较只看起点已有改动的文件，不读写个人处置。仅把 render 的限长文本交给模型。并发改写使起点失效时从 start 删除对应条目。仅支持一次性命令的宿主仍可执行上面的工作区检查，已有改动且缺少起点时标明归因未核实。
 
 ```python
 from complexity import options, report, render

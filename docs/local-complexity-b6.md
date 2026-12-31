@@ -61,7 +61,7 @@ python3.13 -IB "$KIT/tools/complexity.py" project --import-coverage pyproject.to
 | 来源 | 可复用内容 | 需要自行核对 |
 |---|---|---|
 | [coverage.py](https://coverage.readthedocs.io/en/latest/config.html) 的 `.coveragerc`、`.coveragerc.toml`、`setup.cfg`、`tox.ini`、`pyproject.toml` | json.output，默认 coverage.json。配置目录是报告路径基准。source 和 source_dirs 采用现有目录。omit 支持明确的 Python 文件和形如 src/generated/* 的目录 | 配置未开启分支且报告明确未采集分支时，整数 fail_under 可作为存量行下限。综合阈值、包名、复杂模式、环境变量和命令行覆盖由项目处理 |
-| Maven `pom.xml` | 当前 build/plugins 下 [JaCoCo report](https://www.jacoco.org/jacoco/trunk/doc/report-mojo.html) 的输出目录、源码目录及 dto/** 形式的整包排除。常规位置为 target/site/jacoco/jacoco.xml 和 src/main/java | 仅提取 [check](https://www.jacoco.org/jacoco/trunk/doc/check-mojo.html) 执行中无分组过滤的 BUNDLE 级 LINE、BRANCH 的 COVEREDRATIO 整数百分比下限。指令、类、方法及复杂规则沿用原检查。不展开父 POM、profile 或任意属性 |
+| Maven `pom.xml` | 当前 build/plugins 下 [JaCoCo report](https://www.jacoco.org/jacoco/trunk/doc/report-mojo.html) 的输出目录、源码目录及 dto/** 形式的整包排除。常规位置为 target/site/jacoco/jacoco.xml 和 src/main/java | 仅提取 [check](https://www.jacoco.org/jacoco/trunk/doc/check-mojo.html) 执行中无分组过滤的 BUNDLE 级 LINE、BRANCH 的 COVEREDRATIO 整数百分比下限。同时核对插件层和 check 执行层，任一层含过滤条件、可能跳过检查或两层均声明 rules 时保留原检查。只在 report 执行中设置的排除项不作为 check 的过滤条件。指令、类、方法及复杂规则沿用原检查。不展开父 POM、profile 或任意属性 |
 | [Gradle](https://docs.gradle.org/current/userguide/jacoco_plugin.html) 的 `build.gradle`、`build.gradle.kts` | 识别已有 build/reports/jacoco/test/jacocoTestReport.xml，提示核对 src/main/java | 不执行脚本，不推断阈值。自定义位置使用手动绑定 |
 
 导入下限只用于存量观察，替代对应的内置默认值，个人指定值只能收紧。增量继续使用独立配置。项目构建检查照常执行，选定范围的统计不能证明项目整体通过。JSON 的各语言 `import` 展示配置来源和摘要，`imported_limits` 列出本轮采用的导入下限。

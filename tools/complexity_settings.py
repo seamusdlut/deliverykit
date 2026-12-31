@@ -103,6 +103,16 @@ def auto_enabled(prefs, repo):
     return repo.get('auto', prefs.get('auto', False)) is True
 
 
+def verify_edit_settings(args):
+    # A host may reuse parsed arguments across edits. Check before collecting any candidate.
+    require(args.after_edit and args.auto, '未启用生成后检查')
+    require(args.edit_root == Path.cwd(), '仓库已切换，请重新确认写入范围和参数')
+    prefs, repo = preferences()
+    require(auto_enabled(prefs, repo), '未启用生成后检查')
+    once = restrictions(args.config) if args.config is not None else {}
+    require(args.edit_settings == digest([prefs, repo, once]), '扫描设置已变化，请重新确认写入范围和参数')
+
+
 def apply_settings(args):
     prefs, repo = preferences(args.no_personal or args.action in ('list', 'revoke'))
     args.auto = auto_enabled(prefs, repo)
@@ -110,6 +120,9 @@ def apply_settings(args):
     if args.after_edit and not args.auto:
         return
     once = restrictions(args.config) if args.config is not None else {}
+    if args.after_edit:
+        args.edit_root = Path.cwd()
+        args.edit_settings = digest([prefs, repo, once])
     args.profiles = repo.get('profiles', {})
     args.ruff_toml = ruff_toml(args.profiles['ruff']['options']) if 'ruff' in args.profiles else None
     args.restrictions = select_paths(repo.get('paths', []), False)

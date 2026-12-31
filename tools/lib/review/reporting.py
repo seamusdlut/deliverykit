@@ -23,6 +23,9 @@ def prepare(scope):
                 counts=Counter(i['kind'] for i in scope['items']),
                 basis={k:meta[k] for k in ('branch','head','base','target','source','worktree','acceptance') if k in meta},
                 rules={k:v['required'] for k,v in meta['rules'].items()},
+                rule_changes={k:[v['status'],v['target_status']] for k,v in meta['rules'].items()
+                              if v['needs_impact'] or v['status']=='added'},
+                specs=dict(candidate=meta['candidate_spec'],external=meta['spec']),
                 hints={i['path']+'@'+i['layer']:dict(file=i['id'],signals=meta['hints'][i['id']])
                        for i in scope['items'] if i['id'] in meta['hints']})
 
@@ -47,6 +50,10 @@ def draft(scope):
     if scope['meta']['rules']:
         result['rules'] = {k:dict(sha256=v['sha256'],status='pending',reason='',evidence='')
                            for k,v in scope['meta']['rules'].items()}
+        for name,rule in scope['meta']['rules'].items():
+            if rule['needs_impact']:
+                result['rules'][name].update(baseline_sha256=rule['baseline_sha256'],
+                                             target_sha256=rule['target_sha256'],impact='')
     return result
 
 

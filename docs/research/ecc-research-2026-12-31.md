@@ -66,7 +66,7 @@ ECC [选择器](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb9
 
 </details>
 
-**在 DeliveryKit 的落点。** [主入口](../../skills/delivery-mode/SKILL.md)已有显式启用、六个剧本、快照和按需加载。[workflow.overview](../../tools/lib/observation/workflow.py#L269-L278)只统计直接观测，无法由调用次数推断选择正确。继续用[现有题库](../../tests/eval/prompts.json)与[配对盲评](../evaluation.md)，在调优者看不到的材料里给下面四题各留一条口语改写，保持其他事实不变。
+**在 DeliveryKit 的落点。** [主入口](../../skills/delivery-mode/SKILL.md)已有显式启用、六个剧本、快照和按需加载。[workflow.overview](../../tools/lib/observation/workflow.py#L309-L322)只统计直接观测，无法由调用次数推断选择正确。继续用[现有题库](../../tests/eval/prompts.json)与[配对盲评](../evaluation.md)，在调优者看不到的材料里给下面四题各留一条口语改写，保持其他事实不变。
 
 | 原题 | 应区分的结果 | 单独计错 |
 |---|---|---|
@@ -105,13 +105,13 @@ ECC [spec-miner](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb
 
 ECC [work-item-verification](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb968d3fa311b21e/scripts/lib/work-item-verification.js#L23-L46)在开工前绑定验证器和产物，[完成时复验](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb968d3fa311b21e/scripts/lib/work-item-verification.js#L97-L177)并保留失败历史。它只支持一种适配矩阵 Markdown 验证器。允许内容变更后语义仍然通过并生成新摘要，不能据此继承旧候选的审核或操作权限。
 
-本地[审核回执](../../tools/lib/review/verification.py#L103-L162)已有候选、覆盖和证据重复检查，[复用](../../tools/lib/review/reuse.py#L110-L131)还会剔除行为项与受影响依据。按[测试夹具](../../tests/review/test_inventory.py#L5-L18)建三行文件，依次填入 `a:1-3`、`missing.txt:50`、`a:9999`，三次 records_complete 都为真。与[现有说明](../review-scope.md#核对回执)一致。缺文件、行号越界这两个例子可以作为增量检查的验收题。
+本地[审核回执](../../tools/lib/review/verification.py#L123-L182)已有候选、覆盖和证据重复检查，[复用](../../tools/lib/review/reuse.py#L114-L135)还会剔除行为项与受影响依据。按[测试夹具](../../tests/review/test_inventory.py#L5-L18)建三行文件，依次填入 `a:1-3`、`missing.txt:50`、`a:9999`，三次 records_complete 都为真。与[现有说明](../review-scope.md#核对回执)一致。缺文件、行号越界这两个例子可以作为增量检查的验收题。
 
 优先沿用[覆盖率读取](../../tools/lib/complexity/coverage.py#L197-L246)已有的报告摘要和过期判定。仅当确有跨轮误用时，允许对已在授权范围内的指定产物附结构化定位，复用时核对候选、检查版本、字节摘要及位置有效性。不可读标未证，变化后只重核相关结论。旧版源码、外部报告、口头验收继续分别处理。位置存在无法证明结论正确，摘要变化也可能仅由时间戳造成。若重核噪声超过实际发现的错用，收窄产物类型。
 
 ## 五、两项不宜替换的现有设计
 
-**保留最终净变化与暂存核对两步。** ECC [Astra Review](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb968d3fa311b21e/scripts/lib/astra-review/scope.js#L119-L155)合并展示暂存和未暂存两段，并在[截断](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb968d3fa311b21e/scripts/lib/astra-review/scope.js#L275-L287)时提供恢复线索。用同一个临时 Git 仓库，将文件 a 改为 stage 并暂存，再仅把工作区恢复原文。ECC 的 base 返回一个文件、两段相反补丁。DeliveryKit collect --target base --worktree 返回零项，[staged](../../tools/review_scope.py#L67-L82)返回 matches=false、extra=[a]。前者适合查编辑中间状态，后者适合回答“最终改了什么、提交是否一致”。直接替换会给这例净零改动多带来一份文件审阅。只有出现输出截断后找不到原始范围的问题，才借鉴恢复指引。
+**保留最终净变化与暂存核对两步。** ECC [Astra Review](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb968d3fa311b21e/scripts/lib/astra-review/scope.js#L119-L155)合并展示暂存和未暂存两段，并在[截断](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb968d3fa311b21e/scripts/lib/astra-review/scope.js#L275-L287)时提供恢复线索。用同一个临时 Git 仓库，将文件 a 改为 stage 并暂存，再仅把工作区恢复原文。ECC 的 base 返回一个文件、两段相反补丁。DeliveryKit collect --target base --worktree 返回零项，[staged](../../tools/review_scope.py#L84-L99)返回 matches=false、extra=[a]。前者适合查编辑中间状态，后者适合回答“最终改了什么、提交是否一致”。直接替换会给这例净零改动多带来一份文件审阅。只有出现输出截断后找不到原始范围的问题，才借鉴恢复指引。
 
 **保留复盘后独立决定是否采纳。** ECC [改进评估](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb968d3fa311b21e/scripts/lib/skill-improvement/evaluate.js#L57-L84)默认每组至少两次且成功率正增量即建议推广。[对应测试](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb968d3fa311b21e/tests/lib/skill-improvement.test.js#L251-L260)中 1/51 到 1/50 仅增加约 0.039 个百分点也建议推广。该建议不等于已执行。另一个[跨项目经验晋升流程](https://github.com/affaan-m/ECC/blob/e6e43109fa6c1226ccdfa479bb968d3fa311b21e/skills/continuous-learning-v2/scripts/instinct-cli.py#L1777-L1840)支持预览和确认，执行后取最高置信度版本写全局，并移除各项目相应来源。项目间同名决定可能前提相反。可借预览候选、列出处和反例，继续按[本地复盘](../evaluation.md#改进效果核对)区分解决机制与实际收益。不给常驻观察器日志权限，不跨项目自动改规则。
 

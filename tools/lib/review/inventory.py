@@ -4,7 +4,9 @@ import os
 import re
 from pathlib import Path
 import stat
+import subprocess
 
+import environment as env
 from lib.validation import require, digest
 from lib.git_ops import git, commit, paths
 from lib.diff import lines, ranges
@@ -84,6 +86,20 @@ def changes(layer, *refs):
         yield from describe(layer, status, old, new, [x,a], [y,b], content(x,a), content(y,b))
 
 
+def untracked_paths():
+    # Keep global hooks, filters, aliases and fsmonitor out of review Git.
+    # Read only the ignore path, with local configuration taking precedence.
+    args = ('config', '--no-includes', '--path', '--get', 'core.excludesFile')
+    home = Path.home()
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    settings = dict(env.ENV, HOME=str(home), XDG_CONFIG_HOME=str(config))
+    del settings['GIT_CONFIG_GLOBAL']
+    result = subprocess.run([env.GIT, *args], env=settings, capture_output=True)
+    require(result.returncode in (0, 1), 'cannot resolve Git ignore file')
+    ignore = os.fsdecode(result.stdout.removesuffix(b'\n')) if not result.returncode else str(config/'git/ignore')
+    return paths(git('-c', 'core.excludesFile='+ignore, 'ls-files', '--others', '--exclude-standard', '-z'))
+
+
 def workspace(head, base=None, *, status_only=False):
     require(not git('ls-files','-u','-z'), 'unmerged index')
     entries = {}
@@ -106,7 +122,7 @@ def workspace(head, base=None, *, status_only=False):
         current.add(path)
         entries.setdefault(path, ('000000','') if base else (mode,oid))
     if not status_only:
-        for path in paths(git('ls-files','--others','--exclude-standard','-z')):
+        for path in untracked_paths():
             require(not path.endswith('/'), 'untracked directory requires separate review: '+path)
             current.add(path)
             entries.setdefault(path, ('000000',''))
@@ -207,7 +223,17 @@ def identity(args):
     require(git('rev-parse','--show-prefix') == b'\n', 'run from repository root')
     head = commit('HEAD')
     spec = {name:spec_digest(name) for name in args.spec}
-    info = dict(version=6, repo=os.getcwd(), head=head, tree=git('rev-parse',head+'^{tree}').decode().strip(),
+    names = {project_path(name) for name in args.candidate_spec}
+    external = {str(Path(k).absolute().relative_to(Path.cwd())) for k in spec}
+    require(names.isdisjoint(external),'ambiguous specification source')
+    candidate_spec = {}
+    if names:
+        if args.worktree:
+            candidate_spec = {name:spec_digest(name) for name in names}
+        else:
+            candidate_spec = tree_hashes(head,lambda path:str(path) in names,sorted(names))
+            require(candidate_spec.keys()==names,'missing candidate specification')
+    info = dict(version=7, candidate_spec=candidate_spec, repo=os.getcwd(), head=head, tree=git('rev-parse',head+'^{tree}').decode().strip(),
                 branch=os.fsdecode(git('rev-parse','--abbrev-ref','HEAD').rstrip()),
                 spec=spec, target_ref=args.target, source_ref=args.source, requirements=sorted(args.requirement))
     scope = acceptance(args)
@@ -231,43 +257,84 @@ def identity(args):
     return info
 
 
+def project_path(name):
+    path = Path(name)
+    require(path.parts and not path.is_absolute() and '..' not in path.parts,
+            'expected project-relative path: '+name)
+    return str(path)
+
+
+def tree_hashes(ref, wanted, names=(), *, parents=()):
+    hashes = {}
+    for row in paths(git('ls-tree','-rtz',ref,'--',*names)):
+        header, name = row.split('\t',1)
+        mode, _, oid = header.split()
+        path = Path(name)
+        if mode in ('120000','160000') and path in parents:
+            raise ValueError('link in rule directory: '+name)
+        if wanted(path):
+            require(mode in ('100644','100755'), 'expected regular file: '+name)
+            hashes[name] = hashlib.sha256(content(mode,oid)).hexdigest()
+    return hashes
+
+
+def change_status(before, after):
+    if before == after:
+        return 'same' if before else None
+    return 'added' if not before else 'removed' if not after else 'changed'
+
+
 def project_rules(meta, items, extra):
-    """Bind candidate rules, including both sides of a rename, without following links."""
+    """Compare both branches to their common base, including deleted policies."""
     dirs = {Path('.')}
     for item in items:
         if 'path' in item:
-            for name in (item['old'], item['path']):
+            for name in (item['old'],item['path']):
                 dirs.update(Path(name).parents)
-    explicit = set()
-    for name in extra:
-        path = Path(name)
-        require(path.parts and not path.is_absolute() and '..' not in path.parts,
-                'expected project-relative rule: '+name)
-        explicit.add(str(path))
+    explicit = {project_path(name) for name in extra}
 
     def wanted(path):
         return (str(path) in explicit or
                 (path.parent in dirs and (path.name == 'AGENTS.md' or path.match('AGENTS-*.md'))))
 
-    hashes = {}
+    base = meta.get('base',meta['head'])
+    parents = dirs | {d for name in explicit for d in Path(name).parents}
+    baseline = tree_hashes(base,wanted,parents=parents)
+    target = baseline
+    if meta.get('target',base)!=base:
+        target = tree_hashes(meta['target'],wanted,parents=parents)
     if meta['target_ref'] and not meta.get('worktree'):
-        for row in paths(git('ls-tree','-rz',meta['head'])):
-            header, name = row.split('\t',1)
-            if wanted(Path(name)):
-                mode, kind, oid = header.split()
-                require(mode in ('100644','100755'), 'expected regular rule: '+name)
-                hashes[name] = hashlib.sha256(content(mode,oid)).hexdigest()
+        candidate = tree_hashes(meta['head'],wanted,parents=parents)
     else:
-        names = explicit.copy()
+        names = explicit | baseline.keys() | target.keys()
         for directory in dirs:
             require(not any(d.is_symlink() for d in (directory,*directory.parents)),
                     'symlink in rule directory: '+str(directory))
-            if directory.is_dir():
+            try:
                 names.update(str(p) for p in directory.iterdir() if wanted(p))
-        hashes = {name:spec_digest(name) for name in names}
-    require(explicit <= hashes.keys(), 'missing project rules: '+str(sorted(explicit-hashes.keys())))
-    return {name:dict(sha256=sha, explicit=name in explicit, required=name in explicit or Path(name).name=='AGENTS.md')
-            for name,sha in sorted(hashes.items())}
+            except (FileNotFoundError,NotADirectoryError):
+                continue
+        candidate = {}
+        for name in names:
+            path = Path(name)
+            require(not any(d.is_symlink() for d in path.parents),'symlink in rule path: '+name)
+            try:
+                path.lstat()
+            except (FileNotFoundError,NotADirectoryError):
+                continue
+            candidate[name] = spec_digest(name)
+    known = baseline.keys() | candidate.keys() | target.keys()
+    require(explicit <= known,'missing project rules: '+str(sorted(explicit-known)))
+    rules = {}
+    for name in sorted(known):
+        old, new, upstream = baseline.get(name),candidate.get(name),target.get(name)
+        status, target_status = change_status(old,new),change_status(old,upstream)
+        impact = status in ('changed','removed') or target_status in ('added','changed','removed')
+        rules[name] = dict(sha256=new, baseline_sha256=old, target_sha256=upstream,
+                           status=status, target_status=target_status, explicit=name in explicit,
+                           required=impact or name in explicit or Path(name).name=='AGENTS.md',
+                           needs_impact=impact)
+    return rules
 
 
 def classify_signals(items, requested):

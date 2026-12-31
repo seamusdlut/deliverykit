@@ -7,6 +7,7 @@
 | Java 源码或测试 | [Java](languages/java.md) | 调用契约、事务、副作用与构建证据 |
 | Python 源码或测试 | [Python](languages/python.md) | 输入语义、错误、资源与运行环境 |
 | 设计、计划、重构或职责变化 | [架构设计](design/architecture.md) | 复杂度是否必要、依赖方向与行为保持 |
+| 新建领域、调整业务边界或比较领域模型 | [领域推导](design/domain-derivation.md) | 用业务用例检验规则归属和术语一致性 |
 | 界面设计与实现 | [交互](frontend/interaction.md) | 从初态到恢复的可观察行为 |
 | 界面审核 | [交互反例](frontend/review.md) | 中间状态及失败路径 |
 | 前端验收 | [验证](frontend/verification.md) | 匹配目标的测试层级、环境与未证范围 |

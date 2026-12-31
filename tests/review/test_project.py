@@ -85,7 +85,7 @@ class ReviewProjectTests(KitCase):
         opts = ['--options',json.dumps(saved)]
         scope = self.scope('collect',*flags)
         self.assertEqual(scope,self.scope('collect',*opts))
-        for action,data in [('prepare',None),('delta',scope),('reuse',self.prior(scope)),
+        for action,data in [('prepare',None),('rules',None),('delta',scope),('reuse',self.prior(scope)),
                             ('verify',self.prior(scope)['report'])]:
             self.assertEqual(self.scope(action,*flags,data=data),self.scope(action,*opts,data=data))
         self.scope('collect',*opts,'--target','base',code=1)

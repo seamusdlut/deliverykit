@@ -12,14 +12,26 @@ import environment as env
 from upstream import snapshot
 from lib.validation import require, digest, unique
 from lib.git_ops import git, commit, paths
-from lib.review.inventory import workspace, identity, collect, binding
+from lib.review.inventory import untracked_paths, workspace, identity, collect, binding
 from lib.review.verification import verify
-from lib.review.reuse import target_impact, delta, reuse
+from lib.review.reuse import target_impact, delta, reuse, clean_checkout, validation
 from lib.review.compatibility import COMPAT_EXIT, checked_compatibility
 from lib.review.reporting import prepare, draft, summary
 
 
-def project(root_only):
+def merge_target(name, head):
+    ref = 'refs/heads/'+name
+    git('check-ref-format', ref)
+    tip = commit(ref)
+    occupied = git('for-each-ref','--format=%(refname)%00%(worktreepath)%00',ref)
+    worktree = occupied.split(b'\0', 2)[1]
+    ahead, behind = map(int, git('rev-list','--left-right','--count',head+'...'+tip).split())
+    require(commit(ref)==tip and commit('HEAD')==head, 'branch moved during inspection')
+    return dict(branch=name, tip=tip, worktree=os.fsdecode(worktree) or None,
+                ahead=ahead, behind=behind)
+
+
+def project(root_only, target=None):
     root = os.fsdecode(git('rev-parse', '--show-toplevel').removesuffix(b'\n'))
     if root_only:
         print(root)
@@ -38,6 +50,11 @@ def project(root_only):
             raise
         branch = None
 
+    if target is not None:
+        require(head and target.strip(), 'merge inspection requires HEAD and target')
+        print(json.dumps(dict(root=root, branch=branch, head=head, target=merge_target(target, head))))
+        return
+
     def cached(flag):
         return set(paths(git('diff', '--cached', '--no-renames', '--no-ext-diff', '--no-textconv',
                              flag, '--name-only', '-z', '--')))
@@ -45,7 +62,7 @@ def project(root_only):
     staged = cached('--ita-invisible-in-index')
     # An empty intent-to-add file has the same blob as its index placeholder.
     intent = cached('--ita-visible-in-index') - staged
-    untracked = paths(git('ls-files', '--others', '--exclude-standard', '-z'))
+    untracked = untracked_paths()
     modified = intent.union(workspace(head, status_only=True))
     print(json.dumps(dict(root=root, kit=str(env.ROOT), branch=branch, head=head,
                           staged=sorted(staged), unstaged=sorted(modified), untracked=sorted(untracked))))
@@ -68,7 +85,7 @@ def staged(previous):
     """Compare the proposed tree to a frozen net review, never to today's working files."""
     meta, items = previous['meta'], previous['items']
     require(previous['candidate'] == digest(dict(meta=meta, items=items)), 'invalid review inventory')
-    require(meta['version']==6 and meta.get('comparison')=='net' and meta.get('worktree'),
+    require(meta['version']==7 and meta.get('comparison')=='net' and meta.get('worktree'),
             'provide collect --target REF --worktree inventory')
     require(meta['repo']==os.getcwd(), 'different repository')
     expected = {item['path']:item['after'] for item in items if 'path' in item}
@@ -97,7 +114,8 @@ def scope_parser():
     p.add_argument('--behavior',action='append',default=[],metavar='SIGNAL=subject')
     p.add_argument('--rule',action='append',default=[],metavar='PATH',
                    help='additional applicable rule in the candidate; repeat for each file')
-    p.add_argument('--spec',action='append',default=[])
+    p.add_argument('--spec',action='append',default=[],help='independent specification from disk')
+    p.add_argument('--candidate-spec',action='append',default=[],help='specification from reviewed candidate')
     p.add_argument('--requirement',action='append',default=[])
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--batch',metavar='ID',action='append')
@@ -112,7 +130,8 @@ def main():
     options = scope_parser()
     p = argparse.ArgumentParser(parents=[options], allow_abbrev=False)
     p.add_argument('action', choices=['project','staged','options','collect','verify','delta','reuse',
-                                      'compat','prepare','draft','summary'])
+                                      'compat','prepare','draft','summary','validation','rules'])
+    p.add_argument('--merge-target')
     p.add_argument('--root-only', action='store_true')
     p.add_argument('--options', help='JSON returned by options, instead of individual scope flags')
     p.add_argument('--compat',action='store_true',help='opt in to isolated branch check during prepare')
@@ -125,11 +144,12 @@ def main():
     defaults = vars(options.parse_args([]))
     explicit = any(getattr(args,k)!=v for k,v in defaults.items())
     require(not args.root_only or args.action=='project', '--root-only requires project')
+    require(args.merge_target is None or (args.action=='project' and not args.root_only), 'use project --merge-target')
     if args.action in ('project','staged'):
         require(not explicit and args.options is None and not args.compat and args.remote_tip is None,
                 'unexpected scope flags')
         if args.action=='project':
-            return project(args.root_only)
+            return project(args.root_only, args.merge_target)
         version = snapshot()
         result = staged(json.load(sys.stdin,object_pairs_hook=unique))
         require(version==snapshot(), 'kit changed during staging check')
@@ -177,7 +197,7 @@ def main():
         result = checked_compatibility(args,identity(args))
         print(json.dumps(result))
         return COMPAT_EXIT[result['status']]
-    version = snapshot() if args.action in ('collect','prepare','summary','verify') else None
+    version = snapshot() if args.action in ('collect','prepare','summary','verify','validation','rules') else None
     scope = collect(args)
     if args.action=='prepare':
         result = prepare(scope)
@@ -185,10 +205,22 @@ def main():
             result['target_impact'] = target_impact(scope,args.remote_tip)
         if args.compat:
             result['compatibility'] = checked_compatibility(args,scope['meta'])
+    elif args.action=='rules':
+        meta = scope['meta']
+        result = dict(rules=meta['rules'],baseline=meta.get('base',meta['head']),
+                      target=meta.get('target'),source='worktree' if args.worktree else meta['head'])
     elif args.action=='draft':
         result = draft(scope)
     elif args.action=='collect':
         result = scope
+        if not args.worktree:
+            result['clean_checkout'] = clean_checkout(scope['meta']['head'])
+    elif args.action=='validation':
+        request = json.load(sys.stdin, object_pairs_hook=unique)
+        if not args.worktree:
+            require(request['previous'].get('clean_checkout') is True and clean_checkout(scope['meta']['head']),
+                    'commit validation requires clean snapshots before and after, use --worktree')
+        result = validation(scope, request)
     else:
         result = {'verify':verify,'delta':delta,'reuse':reuse,'summary':summary}[args.action](
             scope,json.load(sys.stdin,object_pairs_hook=unique))
@@ -206,5 +238,7 @@ def main():
 if __name__=='__main__':
     try:
         sys.exit(main())
-    except (ValueError, OSError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
+    except KeyError as error:
+        sys.exit(f"review scope unavailable: missing field {error}")
+    except (ValueError, OSError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit('review scope unavailable: '+str(error))

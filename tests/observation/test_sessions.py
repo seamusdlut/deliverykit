@@ -1,10 +1,11 @@
+from tests.upstream.support import reading_references, reference_names
 from datetime import datetime
 from datetime import timedelta
 import json
 import subprocess
 import upstream as u
 from lib.observation import session_events as events
-from tests.support import KitCase, ROOT, OBS, SIG, MODE, NOW, LOCK, cli, message, SENTINEL
+from tests.support import KitCase, LOCK, MODE, NOW, OBS, ROOT, SENTINEL, SIG, cli, message
 
 
 class ObservationSessionsTests(KitCase):
@@ -91,7 +92,7 @@ class ObservationSessionsTests(KitCase):
                 self.assertIn(marker,part)
                 for excluded in ('one commit each','Keep the rule table','Exceptions go'):
                     self.assertNotIn(excluded,part)
-                self.assertRegex(impl,r'读 '+name+r'(?![a-z-])')
+                self.assertIn(('方法',name),reading_references(impl,reference_names()))
         self.assertIn('只交候选，不执行',recap)
         self.assertNotIn('correct-proof',recap)
         for phrase in ('明确采纳并授权实施','历史反例','合法对照','未证','不自动触发 CI'):
@@ -128,7 +129,7 @@ class ObservationSessionsTests(KitCase):
         sample=json.loads(cli(SIG,'--semantic','--limit','1',mixed,cwd=self.project).stdout)
         self.assertEqual(sample['excerpts'][0]['excerpt'],note)
         excerpt = (SIG.parent/'SKILL.md').read_text()
-        self.assertIn('读 history-mining',excerpt)
+        self.assertIn('读方法 `history-mining`',excerpt)
         self.assertIn('history-mining',u.load(LOCK)['methods'])
 
     def test_25_activity(self):

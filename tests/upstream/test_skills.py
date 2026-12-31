@@ -1,8 +1,9 @@
+from tests.upstream.support import reading_references, reference_names
 import hashlib
 import re
 import subprocess
 import upstream as u
-from tests.support import KitCase, ROOT, UP, MODE, LOCK, cli
+from tests.support import KitCase, LOCK, MODE, ROOT, UP, cli
 
 
 class UpstreamSkillsTests(KitCase):
@@ -108,12 +109,12 @@ class UpstreamSkillsTests(KitCase):
                 if name == 'interrogate':
                     for unsafe in ('run a prototype','rerunning its command','Drop the rest'):
                         self.assertNotIn(unsafe,excerpt)
-                self.assertRegex(body,r'(?<!不)读 '+re.escape(name)+r'(?![a-z-])')
+                self.assertIn(('方法',name),reading_references(body,reference_names()))
         entry = (MODE/'SKILL.md').read_text()
         self.assertIn('生成实施计划或自查计划用 [设计]',entry)
         self.assertIn('独立审核（含既有计划）',entry)
         design = (MODE/'playbooks/design.md').read_text()
-        self.assertLess(design.index('读 plan-scope'),design.index('读 writing-plans'))
+        self.assertLess(design.index('读方法 `plan-scope`'),design.index('读方法 `writing-plans`'))
 
     def test_65_documented_upstreams(self):
         data=u.load(LOCK)

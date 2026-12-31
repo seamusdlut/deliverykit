@@ -88,7 +88,8 @@ class ObservationWorkflowTests(KitCase):
         self.assertNotIn(SENTINEL,str(result))
         self.assertEqual(result['in_window'],3)
         self.assertEqual(result['workflow'],dict(sessions_with_kit_evidence=1,
-                                                actions=dict(skill=1,playbook=1),snapshots={}))
+                                                actions=dict(skill=1,playbook=1),snapshots={},
+                                                outcomes=dict(skill=dict(ok=1),playbook=dict(ok=1))))
         plain,external,combined = result['summaries']
         self.assertEqual(plain['workflow'],dict(steps=[],reviews=[]))
         self.assertEqual(external['activity']['calls'],2)
@@ -105,7 +106,7 @@ class ObservationWorkflowTests(KitCase):
         invoke,result=self.workflow_call('run','','',1)
         invoke['payload'].update(name='Skill',arguments=dict(skill='team:lint'))
         log=self.log(user,*self.workflow_call('read','cat /private/skills/team:lint/SKILL.md',SENTINEL),
-                     invoke,result,*self.workflow_call('kit','cat skills/delivery-mode/SKILL.md',''))
+                     invoke,result,*self.workflow_call('kit','cat "$KIT/skills/delivery-mode/SKILL.md"',''))
         private=json.loads(cli(OBS,log,cwd=self.project).stdout)['workflow']
         self.assertNotIn('team:lint',str(private))
         self.assertEqual(private['skills'][0]['name'],'X1')
@@ -163,6 +164,8 @@ class ObservationWorkflowTests(KitCase):
         steps=stats['summaries'][0]['workflow']['steps']
         self.assertEqual([s['action'] for s in steps],['playbook','snapshot'])
         self.assertEqual(steps[0]['playbook'],'design')
+        self.assertEqual(steps[0]['source'],'unconfirmed')
+        self.assertNotIn('playbook',stats['workflow']['actions'])
         self.assertNotIn('snapshot',steps[0])
         self.assertEqual(steps[1]['snapshot'],'V1')
 

@@ -1,5 +1,6 @@
+from tests.upstream.support import reading_references, reference_names
 import upstream as u
-from tests.support import KitCase, ROOT, MODE, LOCK
+from tests.support import KitCase, LOCK, MODE, ROOT
 
 
 class ReviewRoutesTests(KitCase):
@@ -10,7 +11,7 @@ class ReviewRoutesTests(KitCase):
         rules=(MODE/'standards/design/architecture.md').read_text()
         data=u.load(LOCK)
         for name in ('architect','codebase-design'):
-            self.assertIn('读 '+name,rules)
+            self.assertIn(('方法',name),reading_references(rules,reference_names()))
             self.assertIn(name,data['methods'])
         item=data['methods']['codebase-design']
         self.assertEqual(item['source'],'mattpocock-skills')

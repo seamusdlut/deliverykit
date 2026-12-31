@@ -46,7 +46,7 @@ class ReviewEvidenceTests(KitCase):
         report.pop('blockers',None)
         self.scope('verify',data=report,code=1)
         finding=dict(item=scope['items'][0]['id'],case='offer returned as STANDARD',
-                     baseline='coupon omitted',current='coupon omitted',impact='same omission',
+                     baseline='coupon omitted',current='coupon omitted',impact='same omission',counterevidence='fallback only covers cash',
                      attribution='existing',base=scope['meta']['base'])
         report['blockers']=[finding]
         self.scope('verify',data=report,code=1)
@@ -61,7 +61,7 @@ class ReviewEvidenceTests(KitCase):
         finding.update(attribution='expanded',current='also loses redemption link',impact='wrong link')
         self.scope('verify',data=report)
         for key,value in [('base',scope['meta']['head']),('item','stale'),('case',' '),
-                          ('baseline',''),('current',''),('impact',''),('attribution','unknown')]:
+                          ('baseline',''),('current',''),('impact',''),('counterevidence',' '),('attribution','unknown')]:
             with self.subTest(key=key):
                 self.scope('verify',data=dict(report,blockers=[dict(finding,**{key:value})]),code=1)
         report['blockers']=[]
@@ -76,7 +76,7 @@ class ReviewEvidenceTests(KitCase):
         report['behaviors']={item['id']:dict(status='static',evidence='compose.tsx:1',
             failure='patch fails',readback='saved, waiting for refresh',repeat='retry refresh only')}
         report['blockers']=[dict(item=item['id'],base=scope['meta']['head'],case='offline',
-            baseline='no warning',current='wrong warning',impact='misleading',attribution='new')]
+            baseline='no warning',current='wrong warning',impact='misleading',counterevidence='retry only refreshes',attribution='new')]
         self.assertEqual(self.scope('verify','--worktree',data=report)['blocker_count'],1)
         report['behaviors'][item['id']].pop('repeat')
         self.scope('verify','--worktree',data=report,code=1)

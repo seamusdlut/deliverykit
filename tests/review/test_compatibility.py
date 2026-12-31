@@ -132,7 +132,7 @@ class ReviewCompatibilityTests(KitCase):
         self.assertTrue(self.scope('summary',data=draft)['records_complete'])
         self.assertTrue(self.scope('reuse',data=dict(previous=scope,report=draft))['needs_confirmation'])
         draft['blockers']=[dict(item=scope['items'][0]['id'],base=scope['meta']['base'],
-            case='input',baseline='before',current='now',impact='loss',attribution='new')]
+            case='input',baseline='before',current='now',impact='loss',counterevidence='guard excludes input',attribution='new')]
         result=self.scope('summary',data=draft,code=1)
         self.assertTrue(result['records_complete'])
         self.assertEqual(result['blocker_count'],1)

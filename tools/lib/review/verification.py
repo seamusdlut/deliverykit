@@ -5,7 +5,17 @@ from lib.validation import require
 from lib.review.inventory import ids
 
 
+def required_fields(row, keys, prefix=''):
+    require(isinstance(row,dict),'expected object at '+(prefix.rstrip('.') or 'report'))
+    for key in keys:
+        require(key in row, f"missing field '{prefix}{key}'")
+
+
+RECEIPT_FIELDS = ('ids','status','standards','specification','evidence')
+
+
 def expand(scope, report):
+    required_fields(report,('candidate',))
     if 'groups' in report:
         require(report['candidate']==scope['candidate'], 'stale numbered draft')
         require(set(report)<={'candidate','groups','behaviors','blockers','rules','excluded_hints'},
@@ -14,7 +24,8 @@ def expand(scope, report):
         assignments, receipts = [], []
         groups = report.pop('groups')
         require(isinstance(groups,list), 'expected numbered groups')
-        for row in groups:
+        for n,row in enumerate(groups):
+            required_fields(row,('unit',*RECEIPT_FIELDS),f'groups[{n}].')
             numbers = row['ids']
             require(isinstance(numbers,list) and numbers and all(
                 type(n) is int and 1<=n<=len(scope['items']) for n in numbers), 'invalid item number')
@@ -27,15 +38,17 @@ def expand(scope, report):
         return report
     require(set(report)<={'candidate','single','behaviors','blockers','rules','excluded_hints'}, 'mixed report formats')
     row = report['single']
+    required_fields(row,RECEIPT_FIELDS,'single.')
     require('candidate' not in row and 'unit' not in row, 'unexpected single receipt identity')
     return dict({k:report[k] for k in ('behaviors','blockers','rules','excluded_hints') if k in report},
                 candidate=report['candidate'], assignments=[dict(unit='main',ids=row['ids'])],
                 receipts=[dict(row,unit='main',candidate=report['candidate'])])
 
 
-def field(row, key):
-    value = row.get(key)
-    require(isinstance(value,str) and value.strip(), 'missing '+key)
+def field(row, key, prefix=''):
+    required_fields(row,(key,),prefix)
+    value = row[key]
+    require(isinstance(value,str) and value.strip(), f"expected non-empty field '{prefix}{key}'")
     return value
 
 
@@ -46,18 +59,19 @@ def check_behaviors(scope, report):
     unverified = []
     for key,row in rows.items():
         require(isinstance(row,dict), 'invalid behavior receipt')
-        status = field(row,'status')
+        prefix = f'behaviors.{key}.'
+        status = field(row,'status',prefix)
         if status in ('na','unverified'):
-            field(row,'reason')
+            field(row,'reason',prefix)
             if status=='unverified':
                 unverified.append(key)
             continue
         require(status in ('static','reproduced'), 'invalid behavior status')
-        field(row,'evidence')
+        field(row,'evidence',prefix)
         if status=='reproduced':
-            field(row,'command')
+            field(row,'command',prefix)
         for check in expected[key]['checks']:
-            field(row,check)
+            field(row,check,prefix)
     return sorted(expected.keys()-rows.keys()), sorted(unverified)
 
 
@@ -70,15 +84,16 @@ def check_blockers(scope, report):
     base = scope['meta'].get('base',scope['meta']['head'])
     wanted = ids(scope)
     requirements = {i['id'] for i in scope['items'] if i['kind']=='requirement'}
-    for row in rows:
-        require(isinstance(row,dict) and field(row,'item') in wanted, 'unknown blocker item')
-        require(field(row,'base')==base, 'wrong blocker baseline')
-        for key in ('case','baseline','current','impact'):
-            field(row,key)
-        attribution = field(row,'attribution')
+    for n,row in enumerate(rows):
+        prefix = f'blockers[{n}].'
+        require(field(row,'item',prefix) in wanted, 'unknown blocker item')
+        require(field(row,'base',prefix)==base, 'wrong blocker baseline')
+        for key in ('case','baseline','current','impact','counterevidence'):
+            field(row,key,prefix)
+        attribution = field(row,'attribution',prefix)
         require(attribution in ('new','expanded','existing'), 'invalid blocker attribution')
         if attribution=='existing':
-            require(field(row,'requirement') in requirements, 'existing blocker needs active requirement ID')
+            require(field(row,'requirement',prefix) in requirements, 'existing blocker needs active requirement ID')
     return len(rows)
 
 
@@ -93,7 +108,12 @@ def check_rules(scope, report):
         if isinstance(row.get('reason'),str) and row['reason'].strip():
             if row.get('status') == 'na' and not rule['required']:
                 continue
-            if (row.get('status') == 'full' and row.get('sha256') == rule['sha256']
+            if rule['needs_impact'] and not (
+                    isinstance(row.get('impact'),str) and row['impact'].strip()
+                    and all(k in row and row[k]==rule[k] for k in ('baseline_sha256','target_sha256'))):
+                missing.append(name)
+                continue
+            if (row.get('status') == 'full' and 'sha256' in row and row['sha256'] == rule['sha256']
                     and isinstance(row.get('evidence'),str) and row['evidence'].strip()):
                 continue
         missing.append(name)
@@ -137,22 +157,30 @@ def evidence_gaps(scope, report):
 
 
 def verify(scope, report):
+    original = report
     report = expand(scope, report)
+    form = 'groups' if 'groups' in original else 'single' if 'single' in original else 'receipts'
     require(report['candidate']==scope['candidate'], 'stale candidate')
     wanted = ids(scope)
     assigned = {}
-    for row in report['assignments']:
+    required_fields(report,('assignments','receipts'))
+    require(isinstance(report['assignments'],list) and isinstance(report['receipts'],list),
+            'expected assignments and receipts lists')
+    for n,row in enumerate(report['assignments']):
+        required_fields(row,('ids','unit'),f'assignments[{n}].')
         for key in row['ids']:
             require(key in wanted and key not in assigned,'invalid or duplicate assignment')
-            assigned[key] = field(row,'unit')
+            assigned[key] = field(row,'unit',f'assignments[{n}].')
     done = set()
-    for row in report['receipts']:
+    for n,row in enumerate(report['receipts']):
+        prefix = 'single.' if form=='single' else f'{form}[{n}].'
+        required_fields(row,('candidate','unit',*RECEIPT_FIELDS),prefix)
         require(row['candidate']==scope['candidate'], 'stale receipt')
         for key in ('unit','standards','specification','evidence'):
-            field(row,key)
+            field(row,key,prefix)
         require(row['status'] in ('reviewed','alternative'), 'incomplete receipt')
         if row['status']=='alternative':
-            field(row,'reason')
+            field(row,'reason',prefix)
         for key in row['ids']:
             require(key not in done and assigned.get(key)==row['unit'], 'duplicate or unassigned receipt')
             done.add(key)

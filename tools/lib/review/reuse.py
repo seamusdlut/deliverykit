@@ -2,10 +2,11 @@ from collections import defaultdict
 import re
 from pathlib import Path
 
+from upstream import snapshot
 from lib.validation import require, digest
 from lib.git_ops import git, commit, paths
-from lib.review.inventory import changes, ids
-from lib.review.verification import expand, verify
+from lib.review.inventory import changes, untracked_paths, ids
+from lib.review.verification import expand, field, verify
 
 
 def target_paths(start, end):
@@ -39,6 +40,9 @@ def inventory_delta(scope, previous):
                   added=sorted(ids(scope)-ids(previous)), removed=sorted(ids(previous)-ids(scope)),
                   unchanged_ids=sorted(ids(previous)&ids(scope)))
     if 'acceptance' in old or 'acceptance' in new:
+        before, after = (m.get('acceptance',{}).get('mapping',{}) for m in (old,new))
+        result['acceptance_changes'] = {k:dict(before=before.get(k),after=after.get(k))
+                                        for k in sorted(before.keys()|after.keys()) if before.get(k)!=after.get(k)}
         result['removed_requirements'] = sorted(set(old['requirements'])-set(new['requirements']))
     require(re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}',old['head']) and commit(old['head'])==old['head'],
             'expected a full previous commit ID')
@@ -170,3 +174,41 @@ def reuse(scope, request):
                 needs_confirmation={k:v for k,v in matches.items() if k not in reasons},
                 needs_review=sorted(ids(scope)-set(matches)),removed=diff['removed'],
                 draft=draft, missing_rules=list(scope['meta']['rules']), missing=verify(scope,draft)['missing'])
+
+
+def clean_checkout(head):
+    # No global filters or external diff drivers. Fail closed on ambiguous state.
+    flags = ('--no-ext-diff', '--no-textconv', '--name-only', '-z')
+    return (not git('diff', '--cached', *flags, head, '--')
+            and not git('diff', *flags, '--') and not untracked_paths()
+            and commit('HEAD') == head)
+
+
+def validation(scope, request):
+    """Classify reported results, never grant coverage or approval."""
+    previous = request['previous']
+    diff = inventory_delta(scope, previous)
+    changes = set(diff['added'] + diff['removed'])
+    files = {item[key] for inventory in (scope, previous) for item in inventory['items']
+             if item['id'] in changes and 'path' in item for key in ('old', 'path') if key in item}
+    require(previous.get('kit_snapshot') == snapshot(), 'validation tool version changed')
+    require(isinstance(request['checks'], list) and request['checks'], 'missing validation checks')
+    same = scope['candidate'] == previous['candidate']
+    stable = not set(diff['changed_fields']).difference({'hints'}) and bool(files)
+    results = []
+    for check in request['checks']:
+        require(check['candidate'] == previous['candidate'], 'wrong validation candidate')
+        status = check['result']
+        require(status in ('passed', 'failed', 'blocked', 'skipped', 'not_run'), 'invalid validation result')
+        field(check, 'command')
+        field(check, 'evidence')
+        prefixes = check.get('paths', [])
+        require(isinstance(prefixes, list) and all(isinstance(x, str) and x.strip() and
+                not x.startswith('/') and '..' not in x.split('/') and str(Path(x)) == x
+                and x != '.' and not set('*?[]').intersection(x) for x in prefixes), 'invalid coverage paths')
+        if status == 'passed':
+            affected = any(f == x or f.startswith(x+'/') for x in prefixes for f in files)
+            status = ('current' if same else 'prior_paths_unchanged'
+                      if stable and prefixes and not affected else 'needs_rerun')
+        results.append(dict(check, classification=status))
+    return dict(candidate=scope['candidate'], checks=results)

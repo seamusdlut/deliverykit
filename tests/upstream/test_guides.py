@@ -1,9 +1,10 @@
+from tests.upstream.support import reading_references, reference_names
 import copy
 import json
 import re
 from unittest.mock import patch
 import upstream as u
-from tests.support import KitCase, ROOT, UP, SIG, MODE, LOCK, cli
+from tests.support import KitCase, LOCK, MODE, ROOT, SIG, UP, cli
 
 
 class UpstreamGuidesTests(KitCase):
@@ -44,11 +45,11 @@ class UpstreamGuidesTests(KitCase):
 
     def test_44_loading(self):
         entry=(MODE/'SKILL.md').read_text()
-        self.assertNotIn('首次实质输出前读 unslop',entry)
-        self.assertIn('按需读 unslop',entry)
+        self.assertNotIn('首次实质输出前读方法 `unslop`',entry)
+        self.assertIn('按需读方法 `unslop`',entry)
         code=(MODE/'playbooks/review-code.md').read_text()
         for name in ('light','standard','batch','reuse'):
-            self.assertIn(name,code)
+            self.assertIn(('指南',name),reading_references(code,reference_names()))
         self.assertIn('同一根因只裁决一次',code)
         self.assertIn('文档受影响',(MODE/'playbooks/review.md').read_text())
 
@@ -90,7 +91,7 @@ class UpstreamGuidesTests(KitCase):
         for name in ('no-prose','eval'):
             item=u.load(LOCK)['methods'][name]
             self.assertEqual(item['source'],'pstack')
-            self.assertIn('读 '+name,rules)
+            self.assertIn(('方法',name),reading_references(rules,reference_names()))
             raw=u.git('pstack','show',u.load(LOCK)['sources']['pstack']['commit']+':'+item['path'])
             excerpt=u.select(raw,item['selector'])
             self.assertNotIn(b'Spawn N',excerpt)
@@ -184,7 +185,7 @@ class UpstreamGuidesTests(KitCase):
         ]:
             with self.subTest(method=name):
                 self.assertIn(name,methods)
-                self.assertRegex((MODE/(book+'.md')).read_text(),r'(?<!不)读 '+re.escape(name)+r'(?![a-z-])')
+                self.assertIn(('方法',name),reading_references((MODE/(book+'.md')).read_text(),reference_names()))
                 item=methods[name]
                 self.assertEqual(item['source'],source)
                 ref=u.load(LOCK)['sources'][source]['commit']

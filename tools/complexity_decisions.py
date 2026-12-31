@@ -53,6 +53,20 @@ def read(path):
     require(isinstance(store, dict) and isinstance(store.get('records'), dict), '无效记录')
     records = store['records']
     require(store.get('checksum') == digest([path.name, records]), '记录校验失败')
+    for rid, r in records.items():
+        require(isinstance(r, dict) and rid.startswith('D')
+                and all(isinstance(r.get(k), str) for k in
+                        ('state', 'path', 'rule', 'fingerprint', 'key', 'scope', 'reason', 'created'))
+                and r['state'] in {*STATES, 'resolved', 'revoked'}
+                and {'until', 'name', 'value', 'line'} <= r.keys()
+                and (r['name'] is None or isinstance(r['name'], str)), '无效处置记录')
+        if r['rule'] == 'CPD':
+            require(isinstance(r.get('members'), list) and r['path'] in r['members']
+                    and all(isinstance(p, str) for p in r['members']), '无效重复组')
+        if r['until'] is not None:
+            require(isinstance(r['until'], str) and expiry(r['until']), '无效截止时间')
+        else:
+            require(r['state'] != 'deferred', '暂缓缺少截止时间')
     return records
 
 
@@ -100,13 +114,13 @@ def scope(data, args):
                    data['paths'], data['duplicates']])
 
 
-def closable(data, pairs, records, measurements):
+def closable(data, records, measurements):
     if not records or data['counts'].get('gap'):
         return []
     # A file absent from a delta has not been measured. A changed fingerprint
     # alone is insufficient: check even functions omitted from the delta.
-    present = {(i['path'], i['rule']) for i in data['items']
-               if i.get('side') == 'after' or i['rule'] == 'CPD'}
+    present = {(i['path'], i['rule']) for i in data['items'] if i.get('side') == 'after'}
+    present.update((path, 'CPD') for item in data['items'] for path, _ in item.get('members', ()))
     for (path, side), result in measurements.items():
         if side:
             for key, limit in data['thresholds'].items():
@@ -115,8 +129,9 @@ def closable(data, pairs, records, measurements):
     result = []
     for rid, record in records.items():
         path, rule = record['path'], record['rule']
+        paths = record.get('members', [path])
         if (record['scope'] == data['scope'] and record['key'] == rule_key(data, rule, path)
-                and pairs.get(path, (None, None))[1] is not None and (path, rule) not in present):
+                and all((p, 1) in measurements and (p, rule) not in present for p in paths)):
             result.append(rid)
     return sorted(result)
 
@@ -142,7 +157,7 @@ def apply(args, data, pairs, measurements):
     data['dispositions'] = dict(Counter(i['state'] for i in data['items'] if 'state' in i))
     data['quiet'] = sum(data['dispositions'].get(s, 0) for s in QUIET)
     # Include unchanged high functions in a changed file when checking closure.
-    data['closable'] = closable(data, pairs, opened, measurements)
+    data['closable'] = closable(data, opened, measurements)
     return records
 
 
@@ -163,6 +178,8 @@ def create(args, data, records):
                         value=row.get('after', row.get('tokens')), fingerprint=row['fingerprint'],
                         key=rule_key(data, row['rule'], row['path']), scope=data['scope'],
                         reason=args.reason, state=args.state, until=args.until, created=instant.isoformat())
+    if 'members' in row:
+        records[rid]['members'] = sorted({p for p, _ in row['members']})
     return rid
 
 
@@ -186,7 +203,8 @@ def entries(args):
     for rid, r in read(storage()).items():
         if args.rule and args.rule != r['rule']:
             continue
-        if args.path and not any(Path(r['path']).is_relative_to(p) for p in args.path):
+        paths = r.get('members', [r['path']])
+        if args.path and not any(Path(name).is_relative_to(p) for name in paths for p in args.path):
             continue
         state = r['state']
         if state in STATES and not active(r, instant):

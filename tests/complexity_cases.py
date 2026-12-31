@@ -11,7 +11,6 @@ import unittest
 from unittest.mock import patch
 
 KIT = Path(__file__).resolve().parents[1]
-CLI = KIT / 'tools/complexity.py'
 STUB = r"""
 import sys, csv, json
 from pathlib import Path
@@ -74,7 +73,9 @@ class ComplexityChecks(unittest.TestCase):
         self.tool = self.root / 'scanner'
         self.tool.write_text('#!' + sys.executable + '\n' + STUB)
         self.tool.chmod(0o700)
-        self.script = CLI
+        # Machine preferences live beside the KIT, independently of HOME.
+        shutil.copytree(KIT / 'tools', self.root / 'tools', ignore=shutil.ignore_patterns('__pycache__'))
+        self.script = self.root / 'tools/complexity.py'
         self.tools = ['--lizard', self.tool, '--ruff', self.tool, '--pmd', self.tool]
         self.git('init', '-q')
         self.write('README', 'start')
@@ -198,6 +199,7 @@ class ComplexityChecks(unittest.TestCase):
         before = self.git('status', '--porcelain')
         data = self.data('--snapshot')
         self.assertEqual(len(data['items']), 2000)
+        self.assertLessEqual(len(self.cli('--snapshot', '--max-cc', '1' * 2100)), 2000)
         rid = data['result']
         text = self.cli('--snapshot')
         self.assertEqual(text, self.cli('--snapshot', '--summary'))
@@ -332,8 +334,8 @@ sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name='__main__')
 """
         proc = subprocess.run(
-            [sys.executable, '-IB', '-c', script, CLI, '--worktree', *self.tools],
-            cwd=self.repo, capture_output=True, text=True,
+            [sys.executable, '-IB', '-c', script, self.script, '--worktree', *self.tools],
+            cwd=self.repo, capture_output=True, text=True, env=dict(os.environ, HOME=str(self.root)),
         )
         self.assertEqual(proc.returncode, status, proc.stderr)
         return proc.stdout
@@ -383,8 +385,6 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                         '已核实测试边界', *extra, status=status).split()[0]
 
     def test_settings(self):
-        shutil.copytree(KIT / 'tools', self.root / 'tools')
-        self.script = self.root / 'tools/complexity.py'
         local = self.root / '.deliverykit.local.json'
         local.write_text('{"hosts":["codex"]}')
         self.cli('configure', '--auto', 'on', status=2)
@@ -407,6 +407,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                     dict(ruff='/tmp/ruff')]:
             prefs.write_text(json.dumps({**config, **bad}))
             self.cli(*scan, '--max-cc', '12', status=2)
+        loop = self.root / 'loop'
+        loop.symlink_to(loop)
+        self.cli('--worktree', '--config', loop, status=2)
         self.cli('configure', '--auto', 'off', '--write')
         settings = json.loads(local.read_text())
         self.assertFalse(settings['complexity']['auto'])
@@ -482,6 +485,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         path.write_text(json.dumps(store))
         self.assertEqual(self.data(*scan)['quiet'], 0)
         self.cli(*scan, '--offset', '5', '--result', before['result'], status=2)
+        store['records'] = {'D1': {}}
+        store['checksum'] = digest([path.name, store['records']])
+        path.write_text(json.dumps(store))
+        self.assertEqual(self.data(*scan, status=1)['decisions'], 'incomplete')
         path.write_text('{}')
         self.assertIn('处置匹配不完整', self.cli(*scan, status=1))
         self.assertEqual(self.data(*scan, status=1)['quiet'], 0)
@@ -510,8 +517,31 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.commit()
         scan = ['--snapshot', '--duplicates']
         self.decide(self.data(*scan), *scan)
-        self.decide(self.data(*scan), *scan, index=2)
+        rid = self.decide(self.data(*scan), *scan, index=2)
         self.assertEqual(self.data(*scan)['quiet'], 2)
         self.write('B.java', '// finally changed\n')
         self.commit()
         self.assertEqual(self.data(*scan)['quiet'], 1)
+        self.write('0.java', '// finally changed\n')
+        self.commit()
+        changed = self.data(*scan)
+        self.assertNotIn(rid, changed['closable'])
+        self.cli('decision', 'resolve', rid, *scan, '--result', changed['result'], '--write', status=2)
+
+    def test_diagnostic_moved_between_existing_files(self):
+        self.write('a.py', 'print(defined)\n')
+        self.write('b.py', 'pass\n')
+        self.commit()
+        self.write('a.py', 'pass\n')
+        self.write('b.py', 'print(defined)\n')
+        self.assertEqual(self.data('--worktree')['counts'], {'review': 2})
+
+    def test_decision_ref_drift(self):
+        self.write('x.py', function('f', 15))
+        self.commit()
+        data = self.data('--snapshot')
+        old = self.git('rev-parse', 'HEAD~1').decode().strip()
+        move = f"import subprocess; subprocess.check_call(['git','-C',{str(self.repo)!r},'update-ref','HEAD',{old!r}])"
+        self.tool.write_text(self.tool.read_text().replace("    print('1.2.3')", "    "+move+"\n    print('1.2.3')"))
+        self.decide(data, '--snapshot', status=2)
+        self.assertFalse((self.root / '.deliverykit').exists())

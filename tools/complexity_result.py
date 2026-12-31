@@ -224,7 +224,7 @@ def compare_diagnostics(ctx, path, pair, sides):
     trimmed = content.lstrip(b'\r\n')
     context = hashlib.sha256(trimmed).hexdigest()
     prefix = content.count(b'\n', 0, len(content) - len(trimmed))
-    for (code, symbols, _, _, message), (old, new) in groups.items():
+    for (code, symbols, raw, position, message), (old, new) in groups.items():
         kind = ctx.diagnostic(old, new)
         if kind == 'alert' and (ctx.restricted or (pair[0] is None and ctx.lost)):
             kind = 'review'
@@ -241,8 +241,24 @@ def compare_diagnostics(ctx, path, pair, sides):
                 column=col,
                 evidence=digest([symbols, context, line - prefix, col, message])
                 if len(new) == 1 and len(old) <= 1 and 0 < line <= len(source) else None,
+                move_hint=digest([code, raw.hex(), position, message])
+                if not ctx.snapshot and all(s is not None for s in pair) and not (old and new) else None,
                 previous_line=old[0][0] if len(old) == 1 else None,
             )
+
+
+def mark_possible_moves(items):
+    # Compare unmatched evidence across surviving files and renamed owners.
+    # Never infer a mapping or hide a finding on the strength of a hint.
+    by_hint = defaultdict(list)
+    for item in items:
+        hint = item.pop('move_hint', None)
+        if hint:
+            by_hint[hint].append(item)
+    for group in by_hint.values():
+        if len({i['side'] for i in group}) == 2:
+            for item in group:
+                item['kind'] = 'review'
 
 
 def comparison_context(args, names, records):
@@ -285,4 +301,5 @@ def classify(args, pairs, records, gaps):
             functions.append(row)
             items.extend(metric_items(row, args.max_cc, source))
         items.extend(compare_diagnostics(ctx, path, pair, sides))
+    mark_possible_moves(items)
     return functions, items

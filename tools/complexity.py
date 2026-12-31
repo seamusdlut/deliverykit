@@ -292,7 +292,7 @@ def header_lines(args, data):
         short(','.join(data['paths']) or '全仓', 100),
         data['head'][:10],
         rid,
-        f'CC 阈值 {args.max_cc}',
+        f'CC 阈值 {short(args.max_cc, 32)}',
     ]
     if data['decisions'] == 'incomplete':
         header.append('个人处置匹配不完整，请修复个人记录或使用 --ignore-decisions')
@@ -375,6 +375,8 @@ def main():
     if args.action:
         require(args.result == data['result'], '结果已变化，请重新获取摘要')
         require(data['decisions'] == 'checked', '请先修复个人处置记录')
+        require(commit('HEAD') == data['head'] and (not args.target or commit(args.target) == data['target'])
+                and decisions.scope(data, args) == data['scope'], '引用已变化，请重新扫描')
         decisions.change(args, original, data)
         return 0
     print(render(args, data))
@@ -387,6 +389,6 @@ if __name__ == '__main__':
     except subprocess.CalledProcessError:
         print('Git 范围不可用，请核对仓库、引用与共同基线')
         sys.exit(2)
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, RuntimeError) as error:
         print(short(error, 200))
         sys.exit(2)

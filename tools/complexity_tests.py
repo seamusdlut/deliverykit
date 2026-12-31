@@ -1,13 +1,12 @@
 """Test diagnostics and narrowly scoped change signals, independent of coverage."""
 
-from collections import defaultdict
 from copy import copy
 from pathlib import Path
 import re
 
 from complexity_result import comparison_context, compare_diagnostics, finding, mark_possible_moves
 from complexity_scan import scan, TEST_PMD, TEST_RUFF
-from complexity_scope import excluded, select_paths, tree
+from complexity_scope import excluded, moves, select_paths, tree
 from review_scope import lines, ranges, require
 
 REMOVED = re.compile(rb'@(?:Parameterized)?Test\b|\bdef\s+test_|\b(?:assert\w*|verify)\b')
@@ -41,20 +40,6 @@ def split(args, meta, pairs):
     roots = meta['production_paths']
     production = {} if args.test_only else {p: v for p, v in sources.items() if not roots or excluded(p, roots)}
     return production, tests, configs
-
-
-def moves(pairs):
-    by_content = defaultdict(lambda: [[], []])
-    for name, (a, b) in pairs.items():
-        if (a is None) != (b is None):
-            by_content[Path(name).suffix, b if a is None else a][int(a is None)].append(name)
-    moved, ambiguous = {}, set()
-    for old, new in by_content.values():
-        if len(old) == len(new) == 1:
-            moved[old[0]] = new[0]
-        elif old and new:
-            ambiguous.update(old + new)
-    return moved, ambiguous
 
 
 def diagnostics(args, tests, gaps):

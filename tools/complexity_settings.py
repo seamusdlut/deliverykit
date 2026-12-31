@@ -173,6 +173,9 @@ def project(argv):
                 profiles[tool] = import_rules(tool, name)
         extra.update(args, data)
         validate_profile(data)
+        if args.paths or args.exclude or args.test_path or args.test_config:
+            conflicts = list(extra.binding_conflicts(data, data.get('paths', []), data.get('exclude', [])))
+            require(not conflicts, '配置冲突 ' + '、'.join(conflicts))
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         save_json(path, data)
     print('已更新本项目个人配置', path)

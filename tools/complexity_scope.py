@@ -1,5 +1,6 @@
 """Collect literal, repository-relative source pairs without running a checkout."""
 
+from collections import defaultdict
 import hashlib
 import os
 from pathlib import Path
@@ -186,6 +187,20 @@ def read_files(names, left, gaps, algo):
             if oid != left.get(name, ('', None))[1]:
                 contents[oid] = data
     return result, contents
+
+
+def moves(pairs):
+    by_content = defaultdict(lambda: [[], []])
+    for name, (a, b) in pairs.items():
+        if (a is None) != (b is None):
+            by_content[Path(name).suffix, b if a is None else a][int(a is None)].append(name)
+    moved, ambiguous = {}, set()
+    for old, new in by_content.values():
+        if len(old) == len(new) == 1:
+            moved[old[0]] = new[0]
+        elif old and new:
+            ambiguous.update(old + new)
+    return moved, ambiguous
 
 
 def intersect(requested, allowed):

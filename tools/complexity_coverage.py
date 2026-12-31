@@ -8,7 +8,7 @@ import re
 from xml.etree import ElementTree as XML
 
 from complexity_result import changed, finding
-from complexity_scope import working_file
+from complexity_scope import moves, working_file
 from review_scope import lines, require, unique
 
 MAX_BYTES = 32 * 1024 * 1024
@@ -87,6 +87,10 @@ def java_rows(file, size, branches):
     return rows, starts_valid and counters.get('BRANCH', (0, 0)) == branch
 
 
+class GroupedReport(ValueError):
+    pass
+
+
 def entries(raw, java):
     if not java:
         doc = json.loads(raw.decode('utf8'), object_pairs_hook=unique)
@@ -99,8 +103,11 @@ def entries(raw, java):
     require('\0' not in text and '<!DOCTYPE' not in text and '<!ENTITY' not in text, '不允许 XML 实体')
     doc = XML.fromstring(text)
     require(doc.tag == 'report', '无效 JaCoCo XML')
+    # Group labels are arbitrary and cannot identify a checkout's source root.
+    if doc.find('.//group') is not None:
+        raise GroupedReport
     return ((str(Path(pkg.attrib['name']) / node.attrib['name']), node)
-            for pkg in doc.iter('package') for node in pkg.findall('sourcefile')), True
+            for pkg in doc.findall('package') for node in pkg.findall('sourcefile')), True
 
 
 def measure(raw, java, root, selected, gaps):
@@ -164,24 +171,29 @@ def read_report(name):
     return data
 
 
-def coverage(args, pairs, moved, uncertain, gaps, items):
+def coverage(args, pairs, gaps, items):
     result = {}
     source_gaps = set(gaps)
     for key, (name, root) in args.reports.items():
         java = key == 'jacoco'
         suffix, lang = ('.java', 'java') if java else ('.py', 'python')
-        eligible = {p: pair for p, pair in pairs.items() if p.endswith(suffix) and pair[1] is not None
-                    and p not in moved}
+        language = {p: pair for p, pair in pairs.items() if p.endswith(suffix)}
+        # A file entering the measured module is new to that module.
+        scoped = {p: pair for p, pair in language.items() if Path(p).is_relative_to(root)}
+        moved, uncertain = moves(scoped)
+        destinations = set(moved.values())
+        selected = {p: pair for p, pair in scoped.items() if pair[1] is not None and p not in destinations}
         intervals = {}
         if not args.snapshot:
-            intervals = {p: changed(pair)[1] for p, pair in eligible.items()}
-            eligible = {p: pair for p, pair in eligible.items() if intervals[p]}
-        selected = {p: v for p, v in eligible.items() if Path(p).is_relative_to(root)}
+            intervals = {p: changed(pair)[1] for p, pair in selected.items()}
+            selected = {p: pair for p, pair in selected.items() if intervals[p]}
         local = set()
         measured = {}
         info = dict(source=key, path=name, root=root, files=len(selected), confirmed=args.confirm_coverage,
                     mode='snapshot' if args.snapshot else 'diff', sha256=None)
-        info['outside_root'] = len(eligible) - len(selected)
+        info['outside_root'] = sum(p not in scoped and pair[1] is not None
+                                   and (args.snapshot or bool(changed(pair)[1]))
+                                   for p, pair in language.items())
         if info['outside_root'] and not args.bound_reports:
             local.add((name, '部分入选源码不在报告源根内'))
         if selected and not args.confirm_coverage:
@@ -195,6 +207,8 @@ def coverage(args, pairs, moved, uncertain, gaps, items):
                 if hashlib.sha256(read_report(name)).hexdigest() != info['sha256']:
                     measured.clear()
                     local.add((name, '报告读取期间变化'))
+            except GroupedReport:
+                local.add((name, 'JaCoCo 分组报告无法核实源根，请指定单模块 XML'))
             except INVALID + (OSError,):
                 measured.clear()
                 local.add((name, '报告缺失、超限、路径或格式无效'))

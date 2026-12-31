@@ -1220,10 +1220,65 @@ for operation in (capture, report):
         self.assertNotIn(rid, split['closable'])
 
     def test_review_b6_generated_restrictions(self):
-        self.cli('project', '--path', 'src', '--test-path', 'tests', '--auto', 'on', '--write')
+        # A binding saved before scope checks must not block unrelated generated files.
+        self.cli('project', '--path', 'src', '--auto', 'on', '--write')
+        profile = Path(self.cli('project').strip())
+        profile.write_text(json.dumps(dict(json.loads(profile.read_text()), test_path=['tests'])))
         self.write('src/a.py', function('f', 16))
         self.write('tests/test_a.py', 'assert (1, 2)\n')
         result = self.data('--worktree', '--after-edit', 'auto', '--path', 'src/a.py')
         self.assertEqual(result['paths'], ['src/a.py'])
         self.assertEqual([r['rule'] for r in result['items']], ['CC'])
         self.cli('--worktree', '--test-path', 'tests', status=2)
+
+    def test_recheck_b6_module_groups(self):
+        for module in ('a', 'b'):
+            self.write(module + '/src/pkg/A.java', 'class A {}\n')
+        self.commit()
+        package = ('<package name="pkg"><sourcefile name="A.java"><line nr="1" ci="1"/>'
+                   '<counter type="LINE" missed="0" covered="1"/></sourcefile></package>')
+        self.write('agg.xml', '<report><group name="a">' + package.replace('A.java', 'Other.java')
+                   + '</group><group name="b">' + package + '</group></report>')
+        args = ['--snapshot', '--path', 'a/src', '--jacoco', 'agg.xml', '--java-root', 'a/src',
+                '--confirm-coverage']
+        result = self.data(*args, status=1)['coverage']['java']
+        self.assertEqual(result['line']['status'], 'unknown')
+        self.assertIsNone(result['line']['total'])
+        self.assertIn('模块', ''.join(result['reasons']))
+        self.write('agg.xml', '<report>' + package + '</report>')
+        self.assertEqual(self.data(*args)['coverage']['java']['line']['status'], 'met')
+
+    def test_recheck_b6_source_root_move(self):
+        self.write('other/quota.py', 'n=1\n'*5)
+        self.commit()
+        self.git('branch', 'base')
+        self.write('src/quota.py', 'n=1\n'*5)
+        (self.repo/'other/quota.py').unlink()
+        args = self.python_report()
+        self.cli('project', *args[2:-1], '--write')
+        for mode in (['--worktree'], ['--target', 'base']):
+            if '--target' in mode:
+                self.commit()
+            direct = self.data(*mode, *args)['coverage']['python']
+            self.assertEqual(direct['line']['total'], 5)
+            bound = self.data(*mode, '--confirm-coverage')['coverage']['python']
+            self.assertEqual(bound['line'], direct['line'])
+            self.assertEqual(bound['branch'], direct['branch'])
+
+    def test_recheck_b6_scope_conflicts(self):
+        self.cli('project', '--path', 'src', '--write')
+        profile = Path(self.cli('project').strip())
+        before = profile.read_bytes()
+        for opts in [('--test-path', 'tests'), ('--test-config', 'pom.xml'),
+                     ('--test-path', 'src/unit', '--exclude', 'src/unit'),
+                     ('--test-path', 'src/unit', '--test-path', 'tests')]:
+            self.cli('project', *opts, '--write', status=2)
+            self.assertEqual(profile.read_bytes(), before)
+        profile.write_text(json.dumps(dict(json.loads(before), test_path=['tests'])))
+        settings = self.cli('--settings')
+        for label in ['冲突', 'src', 'tests']:
+            self.assertIn(label, settings)
+        self.cli('--worktree', status=2)
+        self.cli('project', '--path', 'src', '--path', 'tests', '--write')
+        self.assertNotIn('冲突', self.cli('--settings'))
+        self.cli('--worktree')

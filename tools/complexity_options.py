@@ -68,6 +68,20 @@ def update(args, data):
     data.update(changes)
 
 
+def binding_conflicts(data, allowed, exclusions):
+    """Validate each binding so a valid sibling cannot mask an unreachable one."""
+    for key in TESTS:
+        for value in data.get(key, []):
+            name = path(value)
+            candidates = [name]
+            if allowed and not any(Path(name).is_relative_to(p) for p in allowed):
+                # A test directory may contain allowed subpaths. A config must be an exact file.
+                candidates = [p for p in allowed if key == 'test_path' and Path(p).is_relative_to(name)]
+            if not any(not excluded(p, exclusions) for p in candidates):
+                flag = '--' + key.replace('_', '-')
+                yield f'{flag} {name} 不在允许范围内，请核对 --path 和 --exclude 或清除绑定'
+
+
 def resolve(args, repo, once, prefs):
     args.minimums = {}
     for key, default in MINIMUMS.items():
@@ -105,6 +119,11 @@ def resolve(args, repo, once, prefs):
         args.path = args.test_paths + args.test_configs
         args.profiles = {}
         args.ruff_toml = None
+    if getattr(args, 'settings', False):
+        args.binding_conflicts = list(binding_conflicts(repo, args.restrictions, args.exclude))
+        if args.binding_conflicts:
+            # Settings only display stored paths. Never pass these to a scan.
+            return
     for key in ('test_paths', 'test_configs'):
         # In edit mode test directories classify already restricted written files.
         # They never extend the read scope. Config files do, so validate those below.

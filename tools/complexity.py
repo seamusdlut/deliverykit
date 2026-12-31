@@ -222,9 +222,7 @@ def report(args, start=None):
     if args.reports:
         # Classify before pairing moves, even when test diagnostics are disabled.
         sources = {p: pair for p, pair in production.items() if not excluded(p, args.test_exclusions)}
-        moved, uncertain = checks.moves(sources)
-        meta['coverage'] = coverage.coverage(args, sources, set(moved.values()), uncertain,
-                                             source_gaps, extra_items)
+        meta['coverage'] = coverage.coverage(args, sources, source_gaps, extra_items)
         meta['coverage_limits'] = args.coverage_limits
         meta['coverage_exclusions'] = args.test_exclusions
         coverage.prioritize(extra_items, records, args.max_cc)
@@ -536,6 +534,8 @@ def settings(args):
     print('覆盖率下限', args.minimums, '· 项目下限', args.coverage_limits)
     print('报告与源根', short(args.reports, 400), '· 测试', short(args.test_paths, 300),
           '· 配置', short(args.test_configs, 300))
+    for warning in args.binding_conflicts:
+        print('配置冲突', short(warning, 300))
     return tool_status(args)
 
 

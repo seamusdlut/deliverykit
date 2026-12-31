@@ -1,4 +1,4 @@
-"""Offline B2–B4 fixtures. Tools return synthetic observations, never parse project code."""
+"""Offline B2–B5 fixtures. Tools return synthetic observations, never parse project code."""
 
 import json
 import re
@@ -36,9 +36,16 @@ elif args[0]=='cpd':
         root+='<duplication tokens="101">'+''.join('<file path="%s" line="1"/>'%p for p in paths)+'</duplication>'
     print(root+'</pmd-cpd>')
     sys.exit(4 if len(paths)>1 else 0)
-elif '--isolated' in args:
+elif '--isolated' in args or '--config' in args:
     hits=[]
-    for p in Path(args[-1]).glob('*'):
+    if '--config' in args:
+        config=Path(args[args.index('--config')+1])
+        assert config.parent==Path.cwd().parent
+        assert 'select = ["F"]' in config.read_text() and 'unsafe' not in config.read_text()
+        paths=map(Path,args[args.index('json')+1:])
+    else:
+        paths=Path(args[-1]).glob('*')
+    for p in paths:
         text=p.read_text()
         if 'defined = 1' in text:continue
         for line,row in enumerate(text.splitlines(),1):
@@ -110,6 +117,8 @@ class ComplexityChecks(unittest.TestCase):
 
     def cli(self, *args, status=0, stdin=None):
         command = [*args, *self.tools] if args[0] in ('configure', 'decision') else [*self.tools, *args]
+        if args[0] in ('project', 'install'):
+            command = list(args)
         proc = subprocess.run(
             [sys.executable, '-IB', self.script, *command], cwd=self.repo, capture_output=True, text=True, input=stdin,
             env=dict(os.environ, HOME=str(self.root))
@@ -688,3 +697,112 @@ print(render(args, report(args, {})[0]))
         scan = ['--worktree', '--after-edit', 'once', '--path', 'f.py']
         self.decide(self.data(*scan), *scan)
         self.assertEqual(self.data(*scan)['quiet'], 1)
+
+    def test_project_limits(self):
+        self.write('src/a.py', function('a', 15, 70, 7) + function('b', 23))
+        self.write('src/gen/x.py', function('skip', 21))
+        self.write('other/y.py', function('other', 21))
+        self.commit()
+        self.cli('project', '--max-cc', '20', status=2)
+        self.cli('project', '--max-cc', '20', '--max-nloc', '60', '--max-param', '8',
+                 '--path', 'src', '--exclude', 'src/gen', '--write')
+        self.assertEqual(self.data('--snapshot')['thresholds'], dict(CC=20, NLOC=60, PARAM=8))
+        for mode in (['--snapshot'], ['--target', 'HEAD~1']):
+            data = self.data(*mode, '--max-cc', '10')
+            self.assertEqual({(r['name'], r['rule'], r['basis']) for r in data['items']},
+                             {('a','CC','personal'), ('a','NLOC','project'), ('b','CC','project')})
+            self.assertEqual(data['statistics']['python']['files'], 1)
+        self.assertEqual(self.data('--snapshot', '--max-cc', '30')['thresholds']['CC'], 20)
+        self.assertEqual(self.data('--snapshot', '--no-personal')['statistics']['python']['files'], 3)
+        self.write('src/gen/x.py', function('skip', 35))
+        self.assertFalse(self.data('--worktree')['items'])
+        self.cli('--worktree', '--after-edit', 'once', '--path', 'src/gen/x.py', status=2)
+        self.cli('--worktree', '--path', 'other', status=2)
+        self.git('clone', '-q', str(self.repo), self.root / 'second')
+        self.repo = self.root / 'second'
+        self.assertEqual(self.data('--snapshot')['project_limits'], {})
+
+    def test_project_decisions(self):
+        self.write('a.py', function('f', 15))
+        self.cli('configure', '--max-cc', '10', '--write')
+        self.cli('project', '--max-cc', '20', '--write')
+        data = self.data('--worktree')
+        self.assertEqual(data['items'][0]['basis'], 'personal')
+        self.decide(data, '--worktree')
+        self.assertEqual(self.data('--worktree')['quiet'], 1)
+        self.cli('project', '--max-cc', '12', '--write')
+        data = self.data('--worktree')
+        self.assertEqual(data['quiet'], 0)
+        self.assertEqual(data['items'][0]['basis'], 'project')
+        self.cli('project', '--reset', '--write')
+        self.assertEqual(self.data('--worktree')['project_limits'], {})
+
+    def test_project_rules(self):
+        self.write('A.java', 'class A { /* finally */ }')
+        self.write('pmd.xml', '<ruleset><rule ref="category/java/errorprone.xml/ReturnFromFinallyBlock"/></ruleset>')
+        self.commit()
+        self.cli('project', '--pmd-config', 'pmd.xml', '--write')
+        data = self.data('--snapshot')
+        self.assertEqual(data['items'][0]['basis'], 'project')
+        self.assertNotIn('EqualsNull', data['rules'])
+        self.decide(data, '--snapshot')
+        self.write('pmd.xml', '<ruleset><rule ref="https://example.invalid/foo"/></ruleset>')
+        self.cli('--worktree', status=2)
+        self.assertEqual(self.data('--snapshot')['quiet'], 1)
+        self.cli('project', '--pmd-config', 'pmd.xml', '--write', status=2)
+        self.write('pmd.xml', '<ruleset><rule ref="category/java/errorprone.xml"/></ruleset>')
+        self.cli('project', '--pmd-config', 'pmd.xml', '--write')
+        self.assertEqual(self.data('--worktree')['closable'], [])
+        self.commit()
+        self.assertEqual(self.data('--snapshot')['quiet'], 0)
+        self.cli('project', '--pmd-config', '../pmd.xml', '--write', status=2)
+        (self.repo / 'linked.xml').symlink_to(self.repo / 'pmd.xml')
+        self.cli('project', '--pmd-config', 'linked.xml', '--write', status=2)
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), 'Ruff import uses tomllib')
+    def test_ruff_import(self):
+        self.write('pkg/a.py', 'print(x,y)\n')
+        self.write('pyproject.toml', '[tool.ruff.lint]\nselect=["F"]\n[other]\nunsafe=true\n')
+        self.cli('project', '--ruff-config', 'pyproject.toml', '--write')
+        self.assertEqual(self.data('--worktree')['items'][0]['basis'], 'project')
+        self.write('ruff.toml', 'extend = "../other.toml"')
+        self.cli('project', '--ruff-config', 'ruff.toml', '--write', status=2)
+        self.cli('project', '--ruff-config', '-', '--write')
+        self.assertEqual(self.data('--worktree')['items'][0]['basis'], 'personal')
+
+    def test_install_authorization(self):
+        self.cli('install', 'ruff', status=2)
+        self.assertFalse((self.root / '.deliverykit').exists())
+        self.cli('configure', '--write')
+        self.assertIn('复用 ruff 1.2.3', self.cli('install', 'ruff', '--write'))
+        self.assertFalse((self.root / '.deliverykit/tools').exists())
+
+    def test_tool_discovery(self):
+        self.tools = []
+        calls = self.count_tools()
+        (self.root / 'ruff').symlink_to(self.tool)
+        with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.defpath):
+            self.assertIn('PATH 候选', self.cli('--settings', '--probe'))
+        self.assertFalse(calls.exists())
+        self.assertFalse((self.root / '.deliverykit.local.json').exists())
+
+    def test_install_failure_cleanup(self):
+        script = """
+import sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import complexity_install as installer
+assert installer.reusable('2.0.0', '1.0.0', True)
+assert not installer.reusable('1.0.0', '2.0.0', True)
+with patch.object(installer, 'provision', side_effect=OSError('offline')):
+    try:
+        installer.install(['ruff', '--write'])
+    except OSError as error:
+        assert str(error) == 'offline'
+    else:
+        raise AssertionError('installation succeeded')
+"""
+        subprocess.run([sys.executable, '-IB', '-c', script, self.script.parent], cwd=self.repo,
+                       env=dict(os.environ, HOME=str(self.root)), check=True)
+        self.assertEqual(list((self.root / '.deliverykit/tools').iterdir()), [])
+        self.assertFalse((self.root / '.deliverykit.local.json').exists())

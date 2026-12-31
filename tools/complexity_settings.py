@@ -1,4 +1,4 @@
-"""Explicit machine setup and one-shot, repository-bound restrictions."""
+"""Machine preferences, opt-in project settings and one-shot restrictions."""
 
 import argparse
 import json
@@ -7,7 +7,10 @@ from pathlib import Path
 import tempfile
 
 import environment as env
-from review_scope import require, unique
+from review_scope import digest, git, require, unique
+from complexity_project import METRICS, import_rules, load, ruff_toml, validate_profile
+from complexity_result import LIMITS
+from complexity_scope import intersect, select_paths
 
 TOOLS = ('lizard', 'ruff', 'pmd')
 
@@ -25,7 +28,7 @@ def save_json(path, data):
 
 
 def threshold(value):
-    require(type(value) is int and value > 0, 'maxCC / --max-cc 请使用正整数')
+    require(type(value) is int and value > 0, '指标阈值请使用正整数')
     return value
 
 
@@ -61,29 +64,88 @@ def restrictions(filename):
     path = Path(filename).resolve(strict=True)
     require(path.is_file() and Path.cwd() not in path.parents, '--config 请指定仓库外 JSON')
     data = json.loads(path.read_text(encoding='utf8'), object_pairs_hook=unique)
-    require(isinstance(data, dict), '--config 需要 JSON 对象')
-    unknown = data.keys() - {'root', 'maxCC', 'paths'}
-    require(not unknown, '请删除未知字段 ' + ', '.join(sorted(unknown)))
-    require(data.get('root') == str(Path.cwd()), 'root 必须为当前仓库规范绝对路径')
-    if 'maxCC' in data:
-        threshold(data['maxCC'])
-    if 'paths' in data:
-        paths = data['paths']
-        require(isinstance(paths, list) and paths and all(isinstance(p, str) and p for p in paths),
-                'paths 请使用非空相对路径列表')
-    return data
+    require(isinstance(data, dict) and 'profiles' not in data, '请通过 project 导入工具规则')
+    return validate_profile(data)
+
+
+def apply_limits(args, repo, once, prefs):
+    args.project_limits = {k: repo[key] for k, key in METRICS.items() if key in repo}
+    args.limits = {}
+    for metric, key in METRICS.items():
+        standard = repo.get(key)
+        requested = getattr(args, 'max_' + metric.lower())
+        choices = [(requested, '本次'), (once.get(key), '单次配置'), (prefs.get(key), '本机'),
+                   (standard, '项目'), (LIMITS[metric], '内置')]
+        limit, source = next((v, label) for v, label in choices if v is not None)
+        if standard and standard <= threshold(limit):
+            limit, source = standard, '项目'
+        args.limits[metric] = threshold(limit)
+        if metric == 'CC':
+            args.cc_source = source
+    args.max_cc = args.limits['CC']
 
 
 def apply_settings(args):
     prefs = {} if args.no_personal else env.config().get('complexity', {})
     args.auto = prefs.get('auto', False)
-    repo = restrictions(args.config) if args.config is not None else {}
-    args.restrictions = repo.get('paths', [])
-    args.cc_source = ('本次' if args.max_cc is not None else '仓库配置' if 'maxCC' in repo
-                      else '本机' if 'maxCC' in prefs else '内置')
-    if args.max_cc is None:
-        args.max_cc = repo.get('maxCC', prefs.get('maxCC', 10))
-    threshold(args.max_cc)
+    repo = {} if args.no_personal or args.action in ('list', 'revoke') else load(project_file())
+    once = restrictions(args.config) if args.config is not None else {}
+    args.profiles = repo.get('profiles', {})
+    args.ruff_toml = ruff_toml(args.profiles['ruff']['options']) if 'ruff' in args.profiles else None
+    args.restrictions = select_paths(repo.get('paths', []), False)
+    if 'paths' in once:
+        args.restrictions = intersect(args.restrictions, select_paths(once['paths'], False))
+    args.exclude = select_paths(repo.get('exclude', []) + once.get('exclude', []), False)
+    apply_limits(args, repo, once, prefs)
     for tool in TOOLS:
         if getattr(args, tool) is None:
             setattr(args, tool, prefs.get(tool))
+
+
+def private_folder(name):
+    home = Path.home().resolve(strict=True)
+    folder = home / '.deliverykit' / name
+    require(not folder.is_relative_to(Path.cwd()) and not folder.parent.is_symlink()
+            and not folder.is_symlink(), '请使用仓库外无链接的个人目录')
+    return folder
+
+
+def project_file():
+    path = private_folder('projects') / (digest(str(Path.cwd())) + '.json')
+    require(not path.is_symlink(), '项目配置不可为链接')
+    return path
+
+
+def project(argv):
+    parser = argparse.ArgumentParser(description='更新当前仓库个人配置，规则文件传 - 取消导入', allow_abbrev=False)
+    for rule in METRICS:
+        parser.add_argument('--max-' + rule.lower(), dest=METRICS[rule], type=int)
+    parser.add_argument('--path', dest='paths', action='append')
+    parser.add_argument('--exclude', action='append')
+    parser.add_argument('--ruff-config')
+    parser.add_argument('--pmd-config')
+    parser.add_argument('--reset', action='store_true', help='先恢复本项目默认设置')
+    parser.add_argument('--write', action='store_true')
+    args = parser.parse_args(argv)
+    require(git('rev-parse', '--show-prefix') == b'\n', '请在仓库根目录执行')
+    path = project_file()
+    if not args.write:
+        require(not any(vars(args).values()), '请使用 --write 确认更新项目设置')
+        print(path)
+        return
+    with env.exclusive(Path(__file__)):
+        data = {'root': str(Path.cwd())} if args.reset else load(path)
+        for key in (*METRICS.values(), 'paths', 'exclude'):
+            if getattr(args, key) is not None:
+                data[key] = getattr(args, key)
+        profiles = data.setdefault('profiles', {})
+        for tool in ('ruff', 'pmd'):
+            name = getattr(args, tool + '_config')
+            if name == '-':
+                profiles.pop(tool, None)
+            elif name:
+                profiles[tool] = import_rules(tool, name)
+        validate_profile(data)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        save_json(path, data)
+    print('已更新本项目个人配置', path)

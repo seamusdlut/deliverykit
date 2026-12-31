@@ -18,6 +18,7 @@ def validate(args):
     allowed = select_paths(args.restrictions, args.worktree)
     if allowed:
         args.path = intersect(args.path, allowed)
+    require(not any(excluded(p, args.exclude) for p in args.path), '指定路径已被项目排除')
     head = commit('HEAD')
     target = base = None
     if args.target is not None:
@@ -36,16 +37,18 @@ def validate(args):
         target=target,
         base=base,
         paths=args.path,
+        exclude=args.exclude,
         mode='snapshot' if args.snapshot else 'worktree' if args.worktree else 'target',
     )
 
 
-def tree(ref, selected):
+def tree(ref, selected, exclusions=()):
     result = {}
     for row in paths(git('ls-tree', '-rz', ref, '--', *selected)):
         meta, name = row.split('\t', 1)
         mode, _, oid = meta.split()
-        result[name] = mode, oid
+        if not excluded(name, exclusions):
+            result[name] = mode, oid
     return result
 
 
@@ -119,18 +122,24 @@ def untracked_paths(selected):
                      '--exclude-standard', '-z', '--', *selected))
 
 
-def workspace(selected, left, gaps, algo, written):
+def excluded(name, exclusions):
+    return any(Path(name).is_relative_to(p) for p in exclusions)
+
+
+def workspace(selected, left, gaps, algo, written, exclusions):
     names = set(left)
     indexed = {}
     for row in paths(git('ls-files', '-t', '--stage', '-z', '--', *selected)):
         meta, name = row.split('\t', 1)
+        if excluded(name, exclusions):
+            continue
         tag, mode, oid, stage = meta.split()
         require(tag != 'S' and stage == '0', '索引条目无法可靠读取')
         if mode == '160000':
             gaps.add((name, '子模块未扫描'))
         names.add(name)
         indexed[name] = oid
-    extra = untracked_paths(selected)
+    extra = [p for p in untracked_paths(selected) if not excluded(p, exclusions)]
     names.update(extra)
     # Only metadata is needed to distinguish unrelated edits from an empty diff.
     dirty = set(paths(git('diff-files','--name-only','--no-ext-diff','--no-textconv',
@@ -141,7 +150,7 @@ def workspace(selected, left, gaps, algo, written):
     visible = indexed.keys() | set(extra)
     check_excluded((sources | set(written)) - visible, gaps)
     right, contents = read_files(sources & visible, left, gaps, algo)
-    return right, contents, bool(dirty - sources), bool(names)
+    return right, contents, any(not excluded(p, exclusions) for p in dirty - sources), bool(names)
 
 
 def check_excluded(excluded, gaps):
@@ -222,6 +231,7 @@ def candidates(meta, left, right, gaps):
                 )
             )
         )
+        names.intersection_update(left.keys() | right.keys())
     changes = {}
     for name in sorted(names):
         modes = [side[name][0] for side in (left, right) if name in side]
@@ -253,15 +263,16 @@ def load_pairs(changes, contents, gaps):
 def collect(meta, written=()):
     selected = meta['paths']
     gaps = set()
-    left = tree(meta['base'], selected) if meta['base'] else {}
+    exclusions = meta['exclude']
+    left = tree(meta['base'], selected, exclusions) if meta['base'] else {}
     work = meta['mode'] == 'worktree'
     unrelated = False
     if work:
         algo = 'sha1' if len(meta['head']) == 40 else 'sha256'
-        right, contents, unrelated, matched = workspace(selected, left, gaps, algo, written)
+        right, contents, unrelated, matched = workspace(selected, left, gaps, algo, written, exclusions)
         left = {k:v for k,v in left.items() if k.endswith(('.py','.java'))}
     else:
-        right, contents = tree(meta['head'], selected), {}
+        right, contents = tree(meta['head'], selected, exclusions), {}
         matched = bool(left or right)
     changes = candidates(meta, left, right, gaps)
     pairs = load_pairs(changes, contents, gaps)

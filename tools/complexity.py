@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import unicodedata
@@ -15,8 +16,9 @@ from review_scope import commit, digest, git, require
 from complexity_scope import collect, validate, select_paths
 import complexity_decisions as decisions
 from complexity_edit import compare_start, written_paths
-from complexity_settings import apply_settings, configure, TOOLS
-from complexity_scan import scan, isolated_directory, versions
+from complexity_project import check_rules
+from complexity_settings import apply_settings, configure, project, TOOLS
+from complexity_scan import PMD, RUFF, scan, isolated_directory, versions
 from complexity_result import classify, finding, LIMITS, DIAGNOSTICS
 
 MODE = {'edit': '编辑前后（已有改动）', 'snapshot': '存量', 'worktree': '工作区', 'target': '分支'}
@@ -34,13 +36,16 @@ LABELS = {
 
 def options(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ['configure']:
-        configure(argv[1:])
-        sys.exit(0)
     decision = argv[:1] == ['decision']
+    p = scan_parser(decision)
+    args = p.parse_args(argv[1:] if decision else argv)
+    return validate_options(args, decision)
+
+
+def scan_parser(decision):
     p = argparse.ArgumentParser(
         description='本地 Python / Java 质量自查',
-        epilog='个人设置见 configure --help，记录管理见 decision --help。',
+        epilog='工具安装 install，项目规范 project，本机设置 configure，记录管理 decision。各命令支持 --help。',
         allow_abbrev=False,
     )
     if decision:
@@ -57,7 +62,8 @@ def options(argv=None):
     mode.add_argument('--target', help='比较本地目标共同基线与 HEAD')
     mode.add_argument('--worktree', action='store_true', help='比较 HEAD 与实际工作区')
     p.add_argument('--path', action='append', default=[], help='仓库相对路径，可重复')
-    p.add_argument('--max-cc', type=int)
+    for metric in LIMITS:
+        p.add_argument('--max-' + metric.lower(), type=int)
     p.add_argument('--config', help='仓库外个人 JSON')
     p.add_argument('--ignore-decisions', action='store_true')
     p.add_argument('--no-personal', action='store_true', help='不读个人扫描偏好和处置')
@@ -72,7 +78,10 @@ def options(argv=None):
         p.add_argument('--interactive', action='store_true', help='保留一次测量，逐行查询，exit 结束')
     p.add_argument('--after-edit', choices=['auto', 'once'], help='生成后按偏好或单次请求检查写入文件')
     add_queries(p)
-    args = p.parse_args(argv[1:] if decision else argv)
+    return p
+
+
+def validate_options(args, decision):
     require(not args.after_edit or (args.worktree and args.path), '--after-edit 需要 --worktree 和 --path')
     args.written = [str(Path(p)) for p in args.path]
     if decision:
@@ -175,6 +184,7 @@ def report(args, start=None):
     generated = args.after_edit
     require(not generated or generated == 'once' or args.auto, '未启用生成后检查')
     meta = validate(args)
+    check_rules(args.profiles, meta)
     written = written_paths(args, meta) if generated else ()
     pairs, gaps, candidate, empty = collect(meta, written)
     initial_gaps = gaps.copy()
@@ -187,11 +197,24 @@ def report(args, start=None):
         args.ignore_decisions = True
     records, groups, versions = scan(args, pairs, gaps)
     if args.worktree:
+        check_rules(args.profiles, work)
         _, second, actual, _ = collect(work, written)
         if candidate != actual or second != initial_gaps or commit('HEAD') != meta['head']:
             gaps.add(('', '工作区读取期间变化，需重新扫描'))
         gaps.update(second)
     return build_report(args, meta, pairs, gaps, candidate, empty, records, groups, versions)
+
+
+def assign_basis(args, items):
+    for row in items:
+        rule = row['rule']
+        if rule in LIMITS:
+            value = row['after']
+            if value and value > args.limits[rule]:
+                row['basis'] = ('project' if value > args.project_limits.get(rule, value) else 'personal')
+        elif rule in DIAGNOSTICS:
+            tool = 'ruff' if row['path'].endswith('.py') else 'pmd'
+            row['basis'] = 'project' if tool in args.profiles else 'personal'
 
 
 def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, versions):
@@ -201,6 +224,7 @@ def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, ver
             finding('observe', 'CPD', *members[0], '核实同步修改风险', tokens=tokens, members=members)
         )
     items.extend(finding('gap', 'GAP', path, 0, error) for path, error in gaps)
+    assign_basis(args, items)
     items.sort(
         key=lambda r: (
             priority(r),
@@ -214,14 +238,16 @@ def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, ver
     )
     for i, row in enumerate(items, 1):
         row['id'] = 'Q%03d' % i
-    limits = dict(LIMITS, CC=args.max_cc)
+    limits = args.limits
     stats = statistics(pairs, functions, items, limits)
     data = dict(
         **meta,
         candidate=candidate,
         versions=versions,
         thresholds=limits,
-        rules=list(DIAGNOSTICS),
+        project_limits=args.project_limits,
+        profiles={k: digest(spec) for k, spec in args.profiles.items()},
+        rules=active_rules(args),
         python_version=args.python_version,
         java_version=args.java_version,
         duplicates=args.duplicates,
@@ -235,6 +261,10 @@ def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, ver
     original = decisions.apply(args, data, pairs, records)
     data['result'] = digest([os.getcwd(), data])[:24]
     return data, original
+
+
+def active_rules(args):
+    return [*RUFF, *args.profiles.get('pmd', {}).get('options', PMD)]
 
 
 def duplicate_count(args, groups, gaps):
@@ -289,8 +319,9 @@ def describe(item, detail=False):
     if item.get('side') == 'before':
         loc = '旧版 '+loc
     name = short(item.get('name', ''), 300 if detail else 30)
+    basis = {'project': '项目规则', 'personal': '个人建议'}.get(item.get('basis'))
     row = ' '.join(
-        filter(None, [item['id'], LABELS[item['kind']], item['rule'], value, loc, name, item['reason']])
+        filter(None, [item['id'], LABELS[item['kind']], basis, item['rule'], value, loc, name, item['reason']])
     )
     if 'state' in item:
         row = decisions.STATES[item['state']] + ' ' + item['record'] + ' ' + row
@@ -326,6 +357,18 @@ def render(args, data):
     return listing(args, data)
 
 
+def project_header(data):
+    limits = data['thresholds']
+    if any(limits[k] != LIMITS[k] for k in ('NLOC', 'PARAM')):
+        yield 'NLOC ' + short(limits['NLOC'], 24) + ' PARAM ' + short(limits['PARAM'], 24)
+    if data['exclude']:
+        yield '排除 ' + short(','.join(data['exclude']), 70)
+    standards = [k + '≤' + str(v) for k, v in data['project_limits'].items()]
+    standards.extend(data['profiles'])
+    if standards:
+        yield '项目 ' + short(' '.join(standards), 100)
+
+
 def header_lines(args, data):
     rid = data['result']
     counts = Counter(data['counts'])
@@ -336,6 +379,7 @@ def header_lines(args, data):
         rid,
         f'CC 阈值 {short(args.max_cc, 32)}',
     ]
+    header.extend(project_header(data))
     if data['decisions'] == 'incomplete':
         header.append('个人处置匹配不完整，请修复个人记录或使用 --ignore-decisions')
     elif data['decisions'] == 'ignored':
@@ -428,8 +472,16 @@ def interactive(args, data):
 def settings(args):
     validate(args)
     print('自动检查', '开' if args.auto else '关', '· 范围', short(','.join(args.path) or '全仓', 500))
-    print('CC', short(args.max_cc, 32), args.cc_source, '· NLOC', LIMITS['NLOC'], '· PARAM', LIMITS['PARAM'],
-          '·', args.python_version, args.java_version, *DIAGNOSTICS)
+    print('CC', short(args.max_cc, 32), args.cc_source, '· NLOC', args.limits['NLOC'], '· PARAM', args.limits['PARAM'],
+          '·', args.python_version, args.java_version, '· 诊断范围', *active_rules(args))
+    print('项目上限', args.project_limits or '未设置', '· 排除', short(','.join(args.exclude) or '无', 300))
+    for tool, profile in args.profiles.items():
+        print(tool, '已导入规则子集', short(profile['path'], 200), profile['sha256'][:12],
+              short(profile['options'], 220))
+    return tool_status(args)
+
+
+def tool_status(args):
     configured = [name for name in TOOLS if getattr(args, name)]
     detected, gaps = {}, set()
     if args.probe and configured:
@@ -437,12 +489,50 @@ def settings(args):
             _, detected = versions(args, configured, cwd, gaps)
     for name in TOOLS:
         status = '未配置' if name not in configured else '不可用' if args.probe else '已配置，未探测'
-        print(name, detected.get(name, status))
+        path = getattr(args, name)
+        if args.probe and not path and not args.no_personal:
+            path = tool_candidate(name)
+            if path:
+                status = 'PATH 候选，未执行，请核实后配置'
+        print(name, detected.get(name, status), short(path or '', 300))
     return int(bool(gaps))
 
 
+def tool_candidate(name):
+    candidate = shutil.which(name)
+    if not candidate:
+        return None
+    path = Path(candidate)
+    if path.is_absolute() and Path.cwd() not in path.parents and Path.cwd() not in path.resolve().parents:
+        return path
+    return None
+
+
 def main():
-    args = options()
+    argv = sys.argv[1:]
+    if argv[:1] == ['install']:
+        from complexity_install import install
+        return install(argv[1:])
+    if argv[:1] == ['project']:
+        return project(argv[1:])
+    if argv[:1] == ['configure']:
+        return configure(argv[1:])
+    args = options(argv)
+    if args.action:
+        return handle_decision(args)
+    if args.settings:
+        return settings(args)
+    if args.after_edit == 'auto' and not args.auto:
+        print('自动检查关闭，未扫描')
+        return 0
+    data, _ = report(args)
+    print(render(args, data), flush=True)
+    if args.interactive:
+        interactive(args, data)
+    return int(bool(data['counts'].get('gap')) or data['decisions'] == 'incomplete')
+
+
+def handle_decision(args):
     if args.action == 'list':
         for row in decisions.entries(args):
             print(short(row, 1000))
@@ -450,30 +540,21 @@ def main():
     if args.action == 'revoke':
         decisions.change(args, decisions.read(decisions.storage()))
         return 0
-    if not args.action:
-        if args.settings:
-            return settings(args)
-        if args.after_edit == 'auto' and not args.auto:
-            print('自动检查关闭，未扫描')
-            return 0
     data, original = report(args)
-    if args.action:
-        require(args.result == data['result'], '结果已变化，请重新获取摘要')
-        require(data['decisions'] == 'checked', '请先修复个人处置记录')
-        require(commit('HEAD') == data['head'] and (not args.target or commit(args.target) == data['target'])
-                and decisions.scope(data, args) == data['scope'], '引用已变化，请重新扫描')
-        decisions.change(args, original, data)
-        return 0
-    print(render(args, data), flush=True)
-    if args.interactive:
-        interactive(args, data)
-    return int(bool(data['counts'].get('gap')) or data['decisions'] == 'incomplete')
+    require(args.result == data['result'], '结果已变化，请重新获取摘要')
+    require(data['decisions'] == 'checked', '请先修复个人处置记录')
+    require(commit('HEAD') == data['head'] and (not args.target or commit(args.target) == data['target'])
+            and decisions.scope(data, args) == data['scope'], '引用已变化，请重新扫描')
+    decisions.change(args, original, data)
+    return 0
 
 
 if __name__ == '__main__':
     try:
         sys.exit(main())
     except subprocess.CalledProcessError:
+        if sys.argv[1:2] == ['install']:
+            sys.exit('工具安装失败，请检查下载源、Python venv 和 JDK')
         print('Git 范围不可用，请核对仓库、引用与共同基线')
         sys.exit(2)
     except (ValueError, OSError, RuntimeError) as error:

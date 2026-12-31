@@ -1,6 +1,6 @@
 # Python 与 Java 个人本地代码质量检查方案
 
-[B1 工具验证](local-complexity-b1.md)、B2 终端自查和 B3 个人设置及处置已实现。直接查看[命令示例](#检查范围与执行时机)。B4 已接入 delivery-mode 的[生成后检查](#生成后检查)和[交互查询](#按需查询)，默认关闭自动检查。现有 CR 能力见[审核范围](review-scope.md)。
+[B1 工具验证](local-complexity-b1.md)、B2 终端自查和 B3 个人设置及处置已实现。直接查看[命令示例](#检查范围与执行时机)。B4 已接入 delivery-mode 的[生成后检查](#生成后检查)和[交互查询](#按需查询)，默认关闭自动检查。B5 支持[工具安装和项目规范](#工具安装和项目规范)。现有 CR 能力见[审核范围](review-scope.md)。
 
 ## 要解决的问题
 
@@ -36,9 +36,9 @@
 ### 配置只保存差异
 
 - 本机沿用[安装配置](installation.md)的入口和可信可执行文件校验。按工具分别保存绝对路径、个人自动检查开关和可选默认阈值。安装或 doctor 可选检查工具，缺少扫描器不影响其他功能。设置动作与只读扫描分开，不将本机配置打包。不要让选配工具的路径失效阻断其他命令。
-- 默认启用下表的基础检查。只有需要长期差异时才用仓库外的个人 JSON，例如 `{"maxCC":15,"paths":["src/core"]}`。由本人选取，脚本核对绑定的仓库根目录后才可使用。示例只展示差异，保存时另写本机字段 `root`。不从目标项目自动加载配置。换仓或切换 worktree 后清除本次选择，显式错用配置时报错，不回退到更宽范围。
-- 阈值按单次指定、所选仓库配置、本机偏好、内置值依次取首个已设置值。路径始终取授权范围、仓库限制和本次筛选的交集。拒绝未知字段、非正整数阈值及无效路径，说明字段及修正办法。单次工具路径优先于本机路径，仓库配置不可指定可执行文件。
-- 本机通用偏好可跨仓复用。仓库配置只在当前任务选用，新任务需要重新指定差异文件。宿主接收数据的授权独立核实。暂不维护项目注册表。
+- 按当前 Git 根目录的规范绝对路径自动查找本人保存的项目配置。独立克隆和其他 worktree 分开设置。工具路径仅来自本机设置或本次显式参数。仓库内文件不能指定程序、启用自动检查或授权发送数据。
+- 项目上限始终生效。个人建议按命令行、单次配置、本机偏好取首个显式值，只有比项目更严格时才额外提醒。两者都没设时使用内置阈值。路径取项目限制、单次配置与命令行的交集，再去除排除项。范围冲突时报错。
+- 查看[工具安装和项目规范](#工具安装和项目规范)了解导入范围。仍需单独执行项目要求的检查。
 
 ## 先查可能影响行为的问题，再看维护成本
 
@@ -80,6 +80,46 @@ python3 -I -B "$KIT/tools/complexity.py" --target "$TARGET" --lizard "$LIZARD" -
 
 例如在第一条命令后追加 `--rule CC --top 10` 查看复杂度项。继续翻页时复用同一条扫描命令，把查询参数替换为上页末尾的提示。查看详情时追加 `--result 结果标识 --detail Q001`，实际标识取自摘要首行或 JSON 的 result。每次独立调用都会重新扫描，结果变化时需刷新。
 
+### 工具安装和项目规范
+
+在目标 Git 仓库根目录执行，KIT 指向仓库外的 DeliveryKit。首次先用 `--settings --probe` 核对已配置工具和版本。未配置时仅提示 PATH 中的仓库外候选，不执行它。已有可信工具时用下节的 configure 指定绝对路径。缺工具时先确认联网、下载范围及保存位置，获准后才运行 install。Python 只需 lizard 和 ruff，Java 只需 lizard 和 pmd。另行准备能从系统路径调用的 JDK。CPD 随 PMD 提供。
+
+```bash
+qc() { python3 -IB "$KIT/tools/complexity.py" "$@"; }
+qc --settings --probe
+qc install lizard ruff pmd --write
+qc --settings --probe
+```
+
+install 复用这套 KIT 已配置且版本探测成功的工具。其余安装在 `~/.deliverykit/tools/` 下独立的版本目录。使用 Python venv 和 pip 从 PyPI 安装 Lizard 1.26.2、Ruff 0.17.8，从 GitHub 下载 PMD 7.23.0 并校验 SHA-256。全部通过版本探测后才更新 KIT 的 .deliverykit.local.json。安装不启用自动检查。更新 KIT 后可用 `qc install ruff --upgrade --write` 切换到 KIT 验证版本，已配置的更高三段式正式版本继续复用，旧目录保留。扫描和版本探测均不安装或升级。
+
+例如“这个项目 CC 上限 20，个人希望控制在 10 以内，跳过生成目录”。核实该上限的依据后保存，按需调整下列路径。
+
+```bash
+qc project --max-cc 20 --max-nloc 80 --max-param 7 --path src --exclude src/generated --write
+qc --worktree --max-cc 10
+qc --settings
+qc project
+```
+
+CC 为 15 时标为个人建议，23 时只列一次项目规则。JSON 的 basis 分别为 personal 和 project。项目规则表示命中已登记的标准，是否阻断交付仍按项目要求判定。个人处置仅影响自查。阈值或导入规则变化后，旧处置不会静默对应的新发现。可用 `qc configure --max-cc 10 --write` 跨仓保留个人建议值。
+
+project 不带参数显示 `~/.deliverykit/projects/` 下绑定当前根目录的 JSON 路径。每次只更新指定项，重复 --path 或 --exclude 指定多个字面相对路径，整组替换。用 `qc project --reset --write` 恢复本项目默认值。只需本次调整时使用 --max-cc、--max-nloc、--max-param 或 --config。AI 写入清单含排除路径时需拆分并说明未覆盖部分。
+
+#### 复用已有工具规则
+
+仅在本人确认文件和导入范围后，按语言选择下列命令。不会运行项目脚本或把原始配置交给工具。
+
+```bash
+python3.13 -IB "$KIT/tools/complexity.py" project --ruff-config pyproject.toml --write
+qc project --pmd-config config/pmd.xml --write
+qc --settings
+```
+
+- Ruff 导入需要 Python 3.11+ 的 tomllib，后续扫描支持 Python 3.9+。支持根目录 pyproject.toml 的 tool.ruff、ruff.toml 或 .ruff.toml，提取 select、extend-select、ignore、extend-ignore 及两种 per-file-ignores。由 Ruff 在隔离副本中按相对路径处理。拒绝外部继承。仅汇总下表的四条诊断，其他设置如源目录排除、语言版本和插件参数不导入，按需显式设置。
+- PMD 仅导入下表三条 Error Prone 直接引用或该类别配合 exclude。重新生成内置 XML，拒绝外部引用、自定义类、规则参数等未支持形式。
+- 导入时保存文件摘要和受支持的选项。工作区校验当前文件，存量与分支校验 HEAD。两侧使用同一套规则。文件变化或缺失时停止扫描，核实后重新导入，或用 `qc project --ruff-config - --write`、`qc project --pmd-config - --write` 恢复对应工具的内置规则。--settings 显示上次导入信息，扫描时才读取并核对来源文件。
+
 ### 保存个人偏好和复核结论
 
 在目标仓库根目录执行。只配置要用的工具，下例针对 Python，Java 可追加 `--pmd "$PMD"`。设置只更新 KIT 的 `.deliverykit.local.json`。传 `--ruff -` 等可清除单个路径。`--auto on` 和 `--auto off` 保存偏好，作用于使用这套 KIT 的 delivery-mode 任务，不安装 Git 钩子。
@@ -95,7 +135,7 @@ qc --snapshot --config "$HOME/order-check.json" --path src --max-cc 12
 
 --settings 只核对 Git 元数据与生效设置，不读源码或调用扫描器。加 --probe 时在仓库外执行已配置工具的版本命令。未配置时按语言用仓库外独立环境安装 Lizard、Ruff，Java 另准备 JDK 和 PMD 发行包。传可执行文件绝对路径重新探测，确认版本后经本人授权用 configure 保存。启用用 `qc configure --auto on --write`，持久关闭将 on 换成 off。本次跳过无需改设置。
 
-仓库外的可选文件示例为 `{"root":"/absolute/path/to/repo","maxCC":15,"paths":["src/order"]}`。root 填当前仓库的 `pwd -P`。上例只扫描 src/order，本次阈值 12。未指定文件时不加载仓库偏好。独立检查项目要求时使用 `--no-personal` 跳过本机扫描偏好和处置，并传入可信工具路径和项目阈值。
+仓库外的可选文件示例为 `{"root":"/absolute/path/to/repo","maxCC":15,"paths":["src/order"]}`。root 填当前仓库的 `pwd -P`。上例只扫描 src/order，本次阈值 12。未指定文件时仍自动读取当前根目录绑定的个人项目设置。独立检查项目要求时使用 `--no-personal` 跳过本机扫描偏好、个人项目设置和处置，并传入可信工具路径和项目阈值。
 
 从最新摘要取结果标识填入 RESULT，核对发现 ID 后再记录。每次写入都会影响后续查询，请先刷新。以下命令分别演示操作，撤销和关闭按实际情况选用，RECORD 填 set 返回的 D 开头记录 ID。
 
@@ -267,7 +307,7 @@ NLOC 超限 7，参数超限 2，PMD 命中 0，重复检测未启用，覆盖�
 
 B1 对每种语言先跑三个最小样例，分别是无命中、有命中、语法损坏。对照源文件、预期函数和实际输出，核对工具返回码、文件路径映射、诊断位置与错误能否区分。再验证下表边界。工具无法给出稳定签名时保留单侧测量，禁止猜测配对。若某语言的基础工具无法区分运行失败与正常输出，该语言暂停接入，明确报告不支持，不阻断另一语言试用。两种语言均完成真实验证才能宣称双语言交付。
 
-PMD 固定规则集内置在 tools/complexity_scan.py，执行时在私有临时目录生成 XML。验收从解包目录运行。对照工具原始结果复核摘要时使用合成数据，保留脱敏后的版本和结论。
+PMD 可用规则清单内置在 tools/complexity_scan.py，执行时在私有临时目录生成 XML。验收从解包目录运行。对照工具原始结果复核摘要时使用合成数据，保留脱敏后的版本和结论。
 
 | 批次 | 交付 | 完成条件 |
 |---|---|---|
@@ -275,6 +315,7 @@ PMD 固定规则集内置在 tools/complexity_scan.py，执行时在私有临时
 | B2 手动自查（已实现） | 三种模式、基础指标和诊断、可选重复检测、限长摘要、分页、详情和 --json | 通过 B2 用例。固定合成输出作离线回归，真实工具另行复验，核对安装包能从目标仓库外调用 |
 | B3 个人复用 | 本机配置、独立处置命令、静默匹配和查询一致性 | 通过 B3 用例，扫描只读，记录可查看、撤销、过期和关闭 |
 | B4 流程接入 | AI 生成后自查、修复复扫、按需取证、分批复核与现有剧本接入 | 通过 B4 用例，自动检查默认关闭，检查点和收尾覆盖明确，保留项目要求和授权边界 |
+| B5 工具与项目规范 | 授权安装、按项目加载上限和排除目录、导入受支持规则、区分个人建议 | 核对跨仓隔离、规则漂移、旧处置失效与授权边界 |
 
 B4 沿用[实施](../skills/delivery-mode/playbooks/implement.md)与[验证](../skills/delivery-mode/playbooks/review-verification.md)入口，不新增技能。
 

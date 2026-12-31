@@ -20,12 +20,15 @@ PMD = {
     'ReturnFromFinallyBlock': 'finally 中返回',
     'EmptyCatchBlock': '空异常处理',
 }
-RULES = (
-    '<ruleset name="quality" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">'
-    '<description>DeliveryKit</description>'
-    + ''.join('<rule ref="category/java/errorprone.xml/' + name + '"/>' for name in PMD)
-    + '</ruleset>'
-)
+
+
+def rules_xml(names):
+    return (
+        '<ruleset name="quality" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">'
+        '<description>DeliveryKit</description>'
+        + ''.join('<rule ref="category/java/errorprone.xml/' + name + '"/>' for name in names)
+        + '</ruleset>'
+    )
 
 
 def invoke(tool, cwd, *params):
@@ -94,34 +97,41 @@ def measures(tool, cwd, files, records):
         )
 
 
-def diagnostics(tool, cwd, folder, records, language, args, gaps):
-    if language == 'python':
-        proc = invoke(
-            tool,
-            cwd,
-            'check',
-            '--isolated',
-            '--no-cache',
-            '--target-version',
-            args.python_version,
-            '--select',
-            ','.join(RUFF),
-            '--output-format',
-            'json',
-            folder,
-        )
+def ruff_inputs(folder, records, config_text):
+    if config_text is None:
+        lookup = {str(folder / name): data for name, data in records.items()}
+        return folder.parent, ['--isolated', '--select', ','.join(RUFF)], lookup, [folder]
+    # Preserve relative names only in an isolated mirror for per-file ignores.
+    mirror = folder.with_name('ruff-' + folder.name)
+    mirror.mkdir()
+    lookup = {}
+    for name, data in records.items():
+        target = mirror / data['path']
+        require(target.is_relative_to(mirror) and '..' not in target.parts, 'invalid path')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.link(folder / name, target)
+        lookup[str(target)] = data
+    config = folder.parent / 'ruff.toml'
+    config.write_text(config_text, encoding='utf8')
+    return mirror, ['--config', config, '--no-respect-gitignore'], lookup, list(lookup)
+
+
+def ruff_diagnostics(tool, folder, records, args, gaps):
+    cwd, flags, lookup, files = ruff_inputs(folder, records, args.ruff_toml)
+    for start in range(0, len(files), 100):
+        proc = invoke(tool, cwd, 'check', *flags, '--no-cache', '--target-version', args.python_version,
+                      '--output-format', 'json', *files[start:start + 100])
         require(proc.returncode in (0, 1), 'ruff')
         hits = json.loads(proc.stdout)
         require(isinstance(hits, list) and (hits or not proc.returncode), 'ruff')
         for hit in hits:
-            data = records[Path(hit['filename']).name]
+            data = lookup[hit['filename']]
             line, col = (int(hit['location'][k]) for k in ('row', 'column'))
-            if hit['code'] not in RUFF:
+            code = hit['code']
+            if code in RUFF:
+                data['diagnostics'].add((code, line, col, hit.get('message', '')))
+            elif 'ruff' not in args.profiles or not re.fullmatch('[A-Z]+[0-9]+', code or '') or code == 'E902':
                 gaps.add((data['path'], 'Ruff 解析异常，请核对语法和 Python 版本'))
-            else:
-                data['diagnostics'].add((hit['code'], line, col, hit.get('message','')))
-    else:
-        java_diagnostics(tool, cwd, folder, records, args.java_version, gaps)
 
 
 def java_diagnostics(tool, cwd, folder, records, version, gaps):
@@ -227,6 +237,18 @@ def isolated_directory():
         yield cwd
 
 
+def checks(args, folder, records, lang, gaps):
+    cwd = folder.parent
+    files = [folder / name for name in records]
+    yield 'lizard', lambda tool: measures(tool, cwd, files, records)
+    if lang == 'python':
+        yield 'ruff', lambda tool: ruff_diagnostics(tool, folder, records, args, gaps)
+    else:
+        yield 'pmd', lambda tool: java_diagnostics(tool, cwd, folder, records, args.java_version, gaps)
+    if args.duplicates:
+        yield 'cpd', lambda tool: duplicates(tool, cwd, folder, records, lang)
+
+
 def scan(args, pairs, gaps):
     results, groups = {}, []
     batches, needed = inputs(args, pairs)
@@ -234,37 +256,22 @@ def scan(args, pairs, gaps):
         return {}, [], {}
     with isolated_directory() as cwd:
         tools, versions_used = versions(args, needed, cwd, gaps)
-        (cwd / 'rules.xml').write_text(RULES, encoding='utf8')
+        pmd_rules = args.profiles.get('pmd', {}).get('options', PMD)
+        (cwd / 'rules.xml').write_text(rules_xml(pmd_rules), encoding='utf8')
         for (side, lang), names in batches.items():
             folder = cwd / (lang + str(side))
             records = stage_sources(folder, names, pairs, side, results)
-            files = [folder / name for name in records]
-            lint = 'ruff' if lang == 'python' else 'pmd'
-            for task in ['lizard', lint] + (['cpd'] if args.duplicates else []):
+            for task, run in checks(args, folder, records, lang, gaps):
                 tool = tools.get('pmd' if task == 'cpd' else task)
-                if not tool:
-                    for data in records.values():
-                        data.setdefault('failed', []).append(task)
-                    continue
-                try:
-                    if task == 'lizard':
-                        measures(tool, cwd, files, records)
-                    elif task == 'cpd':
-                        groups.extend(duplicates(tool, cwd, folder, records, lang))
-                    else:
-                        diagnostics(tool, cwd, folder, records, lang, args, gaps)
-                except (
-                    ValueError,
-                    TypeError,
-                    KeyError,
-                    IndexError,
-                    AttributeError,
-                    OSError,
-                    csv.Error,
-                    ElementTree.ParseError,
-                    subprocess.SubprocessError,
-                ):
-                    for data in records.values():
-                        data.setdefault('failed', []).append(task)
-                    gaps.add(('', lang + ' ' + task + ' 执行或解析失败，请核对版本和输入'))
+                if tool:
+                    try:
+                        result = run(tool)
+                        if task == 'cpd':
+                            groups.extend(result)
+                        continue
+                    except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError,
+                            csv.Error, ElementTree.ParseError, subprocess.SubprocessError):
+                        gaps.add(('', lang + ' ' + task + ' 执行或解析失败，请核对版本和输入'))
+                for data in records.values():
+                    data.setdefault('failed', []).append(task)
     return results, sorted(groups), versions_used

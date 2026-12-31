@@ -85,8 +85,13 @@ def rule_key(data, rule, path):
     python = path.endswith('.py')
     tool = 'lizard' if rule in LIMITS else 'pmd' if rule in PMD or rule == 'CPD' else 'ruff'
     version = data['python_version' if python else 'java_version']
+    parameter = data['thresholds'].get(rule, 100 if rule == 'CPD' else None)
+    if tool in data['profiles'] and rule != 'CPD':
+        parameter = data['profiles'][tool]
+    if rule in data['project_limits']:
+        parameter = [parameter, data['project_limits'][rule]]
     return digest([tool, data['versions'].get(tool), python, version, rule,
-                   data['thresholds'].get(rule, 100 if rule == 'CPD' else None)])
+                   parameter])
 
 
 def bind(data, pairs):
@@ -111,7 +116,7 @@ def bind(data, pairs):
 def scope(data, args):
     branch = git('rev-parse', '--abbrev-ref', 'HEAD').decode(errors='surrogateescape').rstrip('\n')
     return digest([branch if branch != 'HEAD' else data['head'], data['mode'], args.target,
-                   data['paths'], data['duplicates']])
+                   data['paths'], data['duplicates'], *data['exclude']])
 
 
 def closable(data, records, measurements):

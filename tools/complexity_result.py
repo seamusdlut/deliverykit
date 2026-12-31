@@ -177,13 +177,13 @@ def cc_result(status, after, delta, max_cc):
     return 'improved', '复杂度下降，仍超限'
 
 
-def metric_items(row, max_cc, source):
+def metric_items(row, limits, source):
     a, b = row['before'], row['after']
     current = b or a
 
     def emit(kind, reason, rule):
         evidence = None
-        if b and not row['ambiguous'] and b[rule] > (max_cc if rule == 'CC' else LIMITS[rule]):
+        if b and not row['ambiguous'] and b[rule] > limits[rule]:
             start = b.get('decorator_line', b['line']) - 1
             if 0 <= start < b['end'] <= len(source):
                 body = hashlib.sha256(b''.join(source[start:b['end']])).hexdigest()
@@ -201,11 +201,11 @@ def metric_items(row, max_cc, source):
             delta=row['delta'][rule],
         )
 
-    cc = cc_result(row['status'], b, row['delta']['CC'], max_cc)
+    cc = cc_result(row['status'], b, row['delta']['CC'], limits['CC'])
     if cc:
         yield emit(*cc, 'CC')
     for rule in ('NLOC', 'PARAM'):
-        if b and b[rule] > LIMITS[rule]:
+        if b and b[rule] > limits[rule]:
             yield emit('observe', '核对职责或调用成本', rule)
 
 
@@ -299,7 +299,7 @@ def classify(args, pairs, records, gaps):
         source = lines(pair[1] or b'')
         for row in compare_functions(ctx, path, pair, sides):
             functions.append(row)
-            items.extend(metric_items(row, args.max_cc, source))
+            items.extend(metric_items(row, args.limits, source))
         items.extend(compare_diagnostics(ctx, path, pair, sides))
     mark_possible_moves(items)
     return functions, items

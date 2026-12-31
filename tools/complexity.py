@@ -11,8 +11,10 @@ import sys
 import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review_scope import commit, digest, require
-from complexity_scope import collect, validate
+from review_scope import commit, digest, git, require
+from complexity_scope import collect, validate, select_paths
+import complexity_decisions as decisions
+from complexity_settings import apply_settings, configure, TOOLS
 from complexity_scan import scan
 from complexity_result import classify, finding, LIMITS, DIAGNOSTICS
 
@@ -30,13 +32,35 @@ LABELS = {
 
 
 def options():
-    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    mode = p.add_mutually_exclusive_group(required=True)
+    if sys.argv[1:2] == ['configure']:
+        configure(sys.argv[2:])
+        sys.exit(0)
+    decision = sys.argv[1:2] == ['decision']
+    p = argparse.ArgumentParser(
+        description='本地 Python / Java 质量自查',
+        epilog='个人设置见 configure --help，记录管理见 decision --help。',
+        allow_abbrev=False,
+    )
+    if decision:
+        p.add_argument('action', choices=('set', 'list', 'revoke', 'resolve'))
+        p.add_argument('identifier', nargs='?')
+        p.add_argument('--state', choices=decisions.STATES)
+        p.add_argument('--reason')
+        p.add_argument('--until')
+        p.add_argument('--write', action='store_true', help='明确授权写入个人记录')
+    else:
+        p.set_defaults(action=None)
+    mode = p.add_mutually_exclusive_group(required=not decision)
     mode.add_argument('--snapshot', action='store_true', help='检查 HEAD 全量')
     mode.add_argument('--target', help='比较本地目标共同基线与 HEAD')
     mode.add_argument('--worktree', action='store_true', help='比较 HEAD 与实际工作区')
     p.add_argument('--path', action='append', default=[], help='仓库相对路径，可重复')
-    for tool in ('lizard', 'ruff', 'pmd'):
+    p.add_argument('--max-cc', type=int)
+    p.add_argument('--config', help='仓库外个人 JSON')
+    p.add_argument('--ignore-decisions', action='store_true')
+    p.add_argument('--no-personal', action='store_true', help='不读个人扫描偏好和处置')
+    p.add_argument('--show-all', action='store_true', help='列表包含静默项')
+    for tool in TOOLS:
         p.add_argument('--' + tool, help='仓库外可信可执行文件绝对路径')
     p.add_argument('--duplicates', action='store_true', help='仅存量，使用 PMD CPD')
     p.add_argument('--python-version', default='py311')
@@ -50,7 +74,12 @@ def options():
     view.add_argument('--top', type=int)
     p.add_argument('--offset', type=int)
     p.add_argument('--limit', type=int)
-    args = p.parse_args()
+    args = p.parse_args(sys.argv[2:] if decision else None)
+    if decision:
+        check_action(args)
+    require(not (args.no_personal and args.config is not None), '--no-personal 与 --config 冲突')
+    args.ignore_decisions |= args.no_personal
+    apply_settings(args)
     require(not args.duplicates or args.snapshot, '--duplicates 仅限 --snapshot')
     require(
         re.fullmatch('py3[0-9]{1,2}', args.python_version)
@@ -61,6 +90,28 @@ def options():
     return args
 
 
+def check_action(args):
+    scan = args.snapshot or args.worktree or args.target is not None
+    require(not (args.ignore_decisions or args.no_personal or args.show_all or args.json
+                 or args.summary or args.detail or args.top or args.offset or args.limit),
+            '处置命令不能附加查询参数或跳过处置')
+    if args.action != 'set':
+        require(args.reason is args.state is args.until is None, '仅 set 支持状态、理由和截止时间')
+    if args.action in ('list', 'revoke'):
+        require(not scan and args.config is None and args.result is None and not args.duplicates,
+                'list / revoke 不接受扫描范围或结果标识')
+        require(git('rev-parse', '--show-prefix') == b'\n', '请在仓库根目录执行')
+        args.path = select_paths(args.path, False)
+    else:
+        require(scan and args.result, '请带原扫描参数和 --result')
+    if args.action == 'revoke':
+        require(not args.path, '撤销只按记录 ID 操作，不接受 --path')
+    if args.action == 'list':
+        require(not args.identifier and not args.write, 'list 只读，无需 ID')
+    else:
+        require(args.identifier and args.write and not args.rule, '请指定 ID 并授权 --write')
+
+
 def check_view(args):
     paging = args.offset is not None or args.limit is not None
     require(
@@ -68,7 +119,7 @@ def check_view(args):
         '分页参数与输出模式冲突',
     )
     require(
-        not args.rule or not (args.json or args.detail is not None), '规则筛选不能与完整 JSON 或详情组合'
+        not (args.rule or args.show_all) or not (args.json or args.detail is not None), '规则筛选不能与完整 JSON 或详情组合'
     )
     require(
         args.detail != ''
@@ -121,12 +172,13 @@ def report(args):
     )
     for i, row in enumerate(items, 1):
         row['id'] = 'Q%03d' % i
-    stats = statistics(pairs, functions, items)
+    limits = dict(LIMITS, CC=args.max_cc)
+    stats = statistics(pairs, functions, items, limits)
     data = dict(
         **meta,
         candidate=candidate,
         versions=versions,
-        thresholds=LIMITS,
+        thresholds=limits,
         rules=list(DIAGNOSTICS),
         python_version=args.python_version,
         java_version=args.java_version,
@@ -138,8 +190,9 @@ def report(args):
         items=items,
         empty=None if pairs or gaps else empty,
     )
+    original = decisions.apply(args, data, pairs, records)
     data['result'] = digest([os.getcwd(), data])[:24]
-    return data
+    return data, original
 
 
 def duplicate_count(args, groups, gaps):
@@ -148,7 +201,7 @@ def duplicate_count(args, groups, gaps):
     return len(groups)
 
 
-def statistics(pairs, functions, items):
+def statistics(pairs, functions, items, limits):
     stats = {}
     for ext, lang in [('.py', 'python'), ('.java', 'java')]:
         names = {n for n in pairs if n.endswith(ext)}
@@ -164,7 +217,7 @@ def statistics(pairs, functions, items):
                 sum(10 < f['CC'] <= 20 for f in current),
                 sum(f['CC'] > 20 for f in current),
             ],
-            exceeded={k: sum(f[k] > limit for f in current) for k, limit in LIMITS.items()},
+            exceeded={k: sum(f[k] > limit for f in current) for k, limit in limits.items()},
             diagnostics=dict(
                 Counter(
                     r['rule']
@@ -197,6 +250,8 @@ def describe(item, detail=False):
     row = ' '.join(
         filter(None, [item['id'], LABELS[item['kind']], item['rule'], value, loc, name, item['reason']])
     )
+    if 'state' in item:
+        row = decisions.STATES[item['state']] + ' ' + item['record'] + ' ' + row
     if detail:
         if 'members' in item:
             row += ' ' + ', '.join(f'{path}:{line}' for path, line in item['members'])
@@ -237,8 +292,18 @@ def header_lines(args, data):
         short(','.join(data['paths']) or '全仓', 100),
         data['head'][:10],
         rid,
-        'CC 阈值 10',
+        f'CC 阈值 {args.max_cc}',
     ]
+    if data['decisions'] == 'incomplete':
+        header.append('个人处置匹配不完整，请修复个人记录或使用 --ignore-decisions')
+    elif data['decisions'] == 'ignored':
+        header.append('已跳过处置')
+    if data['closable']:
+        header.append(f"可关闭 {len(data['closable'])}，如 {data['closable'][0]}")
+    attention = sum(r['kind'] in ('alert', 'observe', 'review', 'existing')
+                    and r.get('state') not in decisions.QUIET for r in data['items'])
+    header.append(f"静默 {data['quiet']} · 需关注 {attention}")
+    header.extend(decisions.STATES[k] + ' ' + str(v) for k, v in data['dispositions'].items())
     if args.target:
         header.append('基线 ' + data['base'][:10])
     if data['empty']:
@@ -266,7 +331,7 @@ def header_lines(args, data):
         LABELS[k] + ' ' + str(counts[k]) for k in LABELS if counts[k] or k in ('gap', 'review', 'alert')
     )
     if any(counts[k] for k in ('review', 'deleted', 'improved')) or any(
-        r['rule'] == 'CC' and (r.get('after') or 0) > 10 for r in data['items']
+        r['rule'] == 'CC' and (r.get('after') or 0) > args.max_cc for r in data['items']
     ):
         header.append('请复核重构前后职责与行为')
     return header
@@ -277,6 +342,8 @@ def listing(args, data):
     items = data['items']
     header = header_lines(args, data)
     rows = [r for r in items if r['rule'] == args.rule] if args.rule else items
+    if not args.show_all:
+        rows = [r for r in rows if r.get('state') not in decisions.QUIET]
     offset = args.offset or 0
     limit = args.top or args.limit or 5
     page = rows[offset : offset + limit]
@@ -289,15 +356,29 @@ def listing(args, data):
     end = offset + len(page)
     if end < len(rows):
         rule = ' --rule ' + args.rule if args.rule else ''
+        if args.show_all:
+            rule += ' --show-all'
         result.append(f'剩余 {len(rows) - end} · --result {rid}{rule} --offset {end} --limit {limit}')
     return '\n'.join(result)
 
 
 def main():
     args = options()
-    data = report(args)
+    if args.action == 'list':
+        for row in decisions.entries(args):
+            print(short(row, 1000))
+        return 0
+    if args.action == 'revoke':
+        decisions.change(args, decisions.read(decisions.storage()))
+        return 0
+    data, original = report(args)
+    if args.action:
+        require(args.result == data['result'], '结果已变化，请重新获取摘要')
+        require(data['decisions'] == 'checked', '请先修复个人处置记录')
+        decisions.change(args, original, data)
+        return 0
     print(render(args, data))
-    return int(bool(data['counts'].get('gap')))
+    return int(bool(data['counts'].get('gap')) or data['decisions'] == 'incomplete')
 
 
 if __name__ == '__main__':

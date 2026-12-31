@@ -1,6 +1,7 @@
 """Compare observations without inferring ownership from line numbers."""
 
 import ast
+import hashlib
 from collections import defaultdict
 from dataclasses import dataclass
 import re
@@ -77,6 +78,7 @@ class Context:
     restricted: bool
     lost: bool
     gained: bool
+    max_cc: int
     uncertain: bool = False
     diagnostic_gap: bool = False
     added_names: frozenset = frozenset()
@@ -87,7 +89,7 @@ class Context:
         if self.uncertain or ambiguous:
             return 'review'
         if not before:
-            return 'review' if self.lost or (self.restricted and after['CC'] > LIMITS['CC']) else 'added'
+            return 'review' if self.lost or (self.restricted and after['CC'] > self.max_cc) else 'added'
         if not after:
             return 'review' if self.gained or self.restricted else 'deleted'
         return 'matched'
@@ -155,12 +157,12 @@ def compare_functions(ctx, path, pair, sides):
         yield dict(path=path, before=a, after=b, delta=delta, status=status, ambiguous=ambiguous)
 
 
-def cc_result(status, after, delta):
+def cc_result(status, after, delta, max_cc):
     if status == 'review':
         return 'review', '来源或对应关系未定，请核实移动、拆合及行为'
     if status == 'deleted':
         return 'deleted', '函数消失，不推断改善'
-    if after['CC'] <= LIMITS['CC']:
+    if after['CC'] <= max_cc:
         if delta:
             return ('improved' if delta < 0 else 'normal'), '阈值内变化'
         return None
@@ -175,11 +177,17 @@ def cc_result(status, after, delta):
     return 'improved', '复杂度下降，仍超限'
 
 
-def metric_items(row):
+def metric_items(row, max_cc, source):
     a, b = row['before'], row['after']
     current = b or a
 
     def emit(kind, reason, rule):
+        evidence = None
+        if b and not row['ambiguous'] and b[rule] > (max_cc if rule == 'CC' else LIMITS[rule]):
+            start = b.get('decorator_line', b['line']) - 1
+            if 0 <= start < b['end'] <= len(source):
+                body = hashlib.sha256(b''.join(source[start:b['end']])).hexdigest()
+                evidence = digest([b['name'], b['signature'], b[rule], body])
         return finding(
             kind,
             rule,
@@ -187,12 +195,13 @@ def metric_items(row):
             current['line'],
             reason,
             name=current['name'],
+            evidence=evidence,
             before=a[rule] if a else None,
             after=b[rule] if b else None,
             delta=row['delta'][rule],
         )
 
-    cc = cc_result(row['status'], b, row['delta']['CC'])
+    cc = cc_result(row['status'], b, row['delta']['CC'], max_cc)
     if cc:
         yield emit(*cc, 'CC')
     for rule in ('NLOC', 'PARAM'):
@@ -211,7 +220,11 @@ def compare_diagnostics(ctx, path, pair, sides):
             raw = source[line - 1] if 0 < line <= len(source) else b''
             position = col - (len(raw) - len(raw.lstrip()))
             groups[code, symbols, raw.strip(), position, message][side].append((line, col))
-    for (code, _, _, _, _), (old, new) in groups.items():
+    content = pair[1] or b''
+    trimmed = content.lstrip(b'\r\n')
+    context = hashlib.sha256(trimmed).hexdigest()
+    prefix = content.count(b'\n', 0, len(content) - len(trimmed))
+    for (code, symbols, _, _, message), (old, new) in groups.items():
         kind = ctx.diagnostic(old, new)
         if kind == 'alert' and (ctx.restricted or (pair[0] is None and ctx.lost)):
             kind = 'review'
@@ -226,6 +239,8 @@ def compare_diagnostics(ctx, path, pair, sides):
                 DIAGNOSTICS[code],
                 side='after' if new else 'before',
                 column=col,
+                evidence=digest([symbols, context, line - prefix, col, message])
+                if len(new) == 1 and len(old) <= 1 and 0 < line <= len(source) else None,
                 previous_line=old[0][0] if len(old) == 1 else None,
             )
 
@@ -243,7 +258,7 @@ def comparison_context(args, names, records):
         for key in new.keys() - old.keys():
             for f in new[key]:
                 added.add(re.split(r'::|\.', f['name'])[-1].encode())
-    return Context(args.snapshot, bool(args.path), lost, gained, added_names=frozenset(added))
+    return Context(args.snapshot, bool(args.path), lost, gained, args.max_cc, added_names=frozenset(added))
 
 
 def classify(args, pairs, records, gaps):
@@ -265,8 +280,9 @@ def classify(args, pairs, records, gaps):
         failures = {task for side in sides for task in side.get('failed', ())}
         ctx.uncertain = path in measurement_gaps or drift or 'lizard' in failures
         ctx.diagnostic_gap = path in broken or drift or bool(failures & {'ruff', 'pmd'})
+        source = lines(pair[1] or b'')
         for row in compare_functions(ctx, path, pair, sides):
             functions.append(row)
-            items.extend(metric_items(row))
+            items.extend(metric_items(row, args.max_cc, source))
         items.extend(compare_diagnostics(ctx, path, pair, sides))
     return functions, items

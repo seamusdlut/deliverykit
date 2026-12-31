@@ -14,7 +14,10 @@ def validate(args):
         require(key not in os.environ, '不支持自定义 Git 环境 ' + key)
     require(git('rev-parse', '--show-prefix') == b'\n', '请从 Git 仓库根目录执行')
     require(not git('ls-files', '-u', '-z'), '索引有冲突，请先解决')
-    select_paths(args)
+    args.path = select_paths(args.path, args.worktree)
+    allowed = select_paths(args.restrictions, args.worktree)
+    if allowed:
+        args.path = intersect(args.path, allowed)
     head = commit('HEAD')
     target = base = None
     if args.target is not None:
@@ -144,18 +147,28 @@ def read_files(names, left, gaps, algo):
     return result, contents
 
 
-def select_paths(args):
-    for value in args.path:
+def intersect(requested, allowed):
+    if not requested:
+        return allowed
+    common = {str(a) for a in map(Path, requested) for b in map(Path, allowed) if a.is_relative_to(b)}
+    common.update(str(b) for b in map(Path, allowed) for a in map(Path, requested) if b.is_relative_to(a))
+    require(common, 'paths 与 --path 无交集，请核对范围')
+    return sorted(common)
+
+
+def select_paths(values, worktree):
+    for value in values:
         path = Path(value)
         require(
-            value and not path.is_absolute() and '..' not in path.parts and '.git' not in path.parts,
+            value and '\0' not in value and not path.is_absolute() and '..' not in path.parts and '.git' not in path.parts,
             '请使用仓库内字面相对路径',
         )
-        if args.worktree:
+        if worktree:
             for parent in [*reversed(path.parents), path]:
                 require(not parent.is_symlink(), '路径含链接')
                 require(parent == Path('.') or not (parent / '.git').exists(), '路径包含嵌套仓库')
-    args.path = sorted({str(Path(p)) for p in args.path} - {'.'}) if '.' not in args.path else []
+    selected = {str(Path(p)) for p in values}
+    return sorted(selected) if '.' not in selected else []
 
 
 def candidates(meta, left, right, gaps):

@@ -1,6 +1,6 @@
 # Python 与 Java 个人本地代码质量检查方案
 
-[B1 工具验证](local-complexity-b1.md)和 B2 终端自查已实现。直接查看[命令示例](#检查范围与执行时机)。B3 个人设置、处置记录及 B4 自动调用尚未实现。现有 CR 能力见[审核范围](review-scope.md)。
+[B1 工具验证](local-complexity-b1.md)、B2 终端自查和 B3 个人设置及处置已实现。直接查看[命令示例](#检查范围与执行时机)。B4 自动调用尚未实现。现有 CR 能力见[审核范围](review-scope.md)。
 
 ## 要解决的问题
 
@@ -35,7 +35,7 @@
 
 ### 配置只保存差异
 
-- 本机沿用[安装配置](installation.md)的入口和可信可执行文件校验。拟扩展允许字段，按工具分别保存绝对路径、个人自动检查开关和可选默认阈值。安装或 doctor 可选检查工具，缺少扫描器不影响其他功能。设置动作与只读扫描分开，不将本机配置打包。不要让选配工具的路径失效阻断其他命令。
+- 本机沿用[安装配置](installation.md)的入口和可信可执行文件校验。按工具分别保存绝对路径、个人自动检查开关和可选默认阈值。安装或 doctor 可选检查工具，缺少扫描器不影响其他功能。设置动作与只读扫描分开，不将本机配置打包。不要让选配工具的路径失效阻断其他命令。
 - 默认启用下表的基础检查。只有需要长期差异时才用仓库外的个人 JSON，例如 `{"maxCC":15,"paths":["src/core"]}`。由本人选取，脚本核对绑定的仓库根目录后才可使用。示例只展示差异，保存时另写本机字段 `root`。不从目标项目自动加载配置。换仓或切换 worktree 后清除本次选择，显式错用配置时报错，不回退到更宽范围。
 - 阈值按单次指定、所选仓库配置、本机偏好、内置值依次取首个已设置值。路径始终取授权范围、仓库限制和本次筛选的交集。拒绝未知字段、非正整数阈值及无效路径，说明字段及修正办法。单次工具路径优先于本机路径，仓库配置不可指定可执行文件。
 - 本机通用偏好可跨仓复用。仓库配置只在当前任务选用，新任务需要重新指定差异文件。宿主接收数据的授权独立核实。暂不维护项目注册表。
@@ -78,7 +78,33 @@ python3 -I -B "$KIT/tools/complexity.py" --target "$TARGET" --lizard "$LIZARD" -
 
 默认 Ruff 目标为 py311，PMD 使用 Java 17。可按工程指定 `--python-version py312` 或 `--java-version 21`，由对应工具验证版本。建议用能解析目标语法的 Python 运行命令。脚本使用标准库 ast 核对 Python 函数起始行、装饰器范围及所属类和外层函数，解释器不支持时会报告缺口。Java 仅对已知的漏测风险给出提示，无法保证识别全部声明。两种语言都沿用工具自身的源码抑制行为。
 
-例如在第一条命令后追加 `--rule CC --top 10` 查看复杂度项。继续翻页时复用同一条扫描命令，把查询参数替换为上页末尾的提示。查看详情时追加 `--result 结果标识 --detail Q001`，实际标识取自摘要首行或 JSON 的 result。每次独立调用都会重新扫描，结果变化时需刷新。B2 不保存处置或配置。B3 计划支持 --config 和 --max-cc，当前 CC 阈值固定为 10。
+例如在第一条命令后追加 `--rule CC --top 10` 查看复杂度项。继续翻页时复用同一条扫描命令，把查询参数替换为上页末尾的提示。查看详情时追加 `--result 结果标识 --detail Q001`，实际标识取自摘要首行或 JSON 的 result。每次独立调用都会重新扫描，结果变化时需刷新。
+
+### 保存个人偏好和复核结论
+
+在目标仓库根目录执行。只配置要用的工具，下例针对 Python，Java 可追加 `--pmd "$PMD"`。设置只更新 KIT 的 `.deliverykit.local.json`。传 `--ruff -` 等可清除单个路径。`--auto on` 和 `--auto off` 保存偏好，B4 接入前仍需手动扫描。
+
+```bash
+qc() { python3 -IB "$KIT/tools/complexity.py" "$@"; }
+qc configure --lizard "$LIZARD" --ruff "$RUFF" --max-cc 10 --auto off --write
+qc --worktree
+qc --snapshot --config "$HOME/order-check.json" --path src --max-cc 12
+```
+
+仓库外的可选文件示例为 `{"root":"/absolute/path/to/repo","maxCC":15,"paths":["src/order"]}`。root 填当前仓库的 `pwd -P`。上例只扫描 src/order，本次阈值 12。未指定文件时不加载仓库偏好。独立检查项目要求时使用 `--no-personal` 跳过本机扫描偏好和处置，并传入可信工具路径和项目阈值。
+
+从最新摘要取结果标识填入 RESULT，核对发现 ID 后再记录。每次写入都会影响后续查询，请先刷新。以下命令分别演示操作，撤销和关闭按实际情况选用，RECORD 填 set 返回的 D 开头记录 ID。
+
+```bash
+qc decision set Q001 --worktree --result "$RESULT" --state accepted --reason "已覆盖所有分支，保留集中判断" --write
+qc --worktree --show-all
+qc decision list --path src --rule CC
+qc decision revoke "$RECORD" --write
+# 原范围复扫提示可关闭后，使用复扫的 RESULT
+qc decision resolve "$RECORD" --worktree --result "$RESULT" --write
+```
+
+状态有 `accepted`、`false-positive`、`pending`、`deferred`。暂缓须另加类似 `--until 2030-01-01T00:00:00+08:00` 的未来时间。理由只填必要说明。记录存放在 `~/.deliverykit/complexity/`，普通扫描不创建目录。诊断绑定文件上下文，忽略开头空行。重复组绑定全体成员文件和位置。有覆盖缺口时保守地暂停本次静默和关闭。关闭须在原分支、模式、路径和规则下测到原文件，且同文件该规则已无命中。文件已删除或未进入增量时，可由本人核实后撤销。
 
 三种模式互斥且必须选一。可重复传入 --path 指定仓库相对文件或目录，取并集后与有效范围求交。仅接受字面路径，拒绝越界与链接。无路径时使用完整获准范围。--duplicates 仅限 --snapshot，增量模式误用时报参数错误。
 

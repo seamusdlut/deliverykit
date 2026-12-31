@@ -15,6 +15,14 @@ import install
 def check(hosts):
     print(platform.system(), 'Python', sys.version.split()[0], env.PYTHON, 'Git', env.GIT, env.TZ)
     print('CLI:', ', '.join(n for n in ('codex','qodercli','qoder') if shutil.which(n)) or '未发现，IDE 需单独确认')
+    prefs = env.SETTINGS.get('complexity', {})
+    for tool in ('lizard', 'ruff', 'pmd'):
+        if tool in prefs:
+            try:
+                env.executable(tool, None, {'tools': prefs})
+                print(tool, '可执行')
+            except (ValueError, OSError):
+                print(tool, '选配路径不可用，请运行 complexity.py configure 更新')
     ok = True
     try:
         data = u.load()

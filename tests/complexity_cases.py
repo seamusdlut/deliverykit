@@ -1,6 +1,7 @@
-"""Offline B2 fixtures. Tools return synthetic observations, never parse project code."""
+"""Offline B2/B3 fixtures. Tools return synthetic observations, never parse project code."""
 
 import json
+import shutil
 import os
 from pathlib import Path
 import subprocess
@@ -73,6 +74,7 @@ class ComplexityChecks(unittest.TestCase):
         self.tool = self.root / 'scanner'
         self.tool.write_text('#!' + sys.executable + '\n' + STUB)
         self.tool.chmod(0o700)
+        self.script = CLI
         self.tools = ['--lizard', self.tool, '--ruff', self.tool, '--pmd', self.tool]
         self.git('init', '-q')
         self.write('README', 'start')
@@ -105,8 +107,10 @@ class ComplexityChecks(unittest.TestCase):
         p.write_text(text)
 
     def cli(self, *args, status=0):
+        command = [*args, *self.tools] if args[0] in ('configure', 'decision') else [*self.tools, *args]
         proc = subprocess.run(
-            [sys.executable, '-IB', CLI, *self.tools, *args], cwd=self.repo, capture_output=True, text=True
+            [sys.executable, '-IB', self.script, *command], cwd=self.repo, capture_output=True, text=True,
+            env=dict(os.environ, HOME=str(self.root))
         )
         self.assertEqual(proc.returncode, status, proc.stderr + proc.stdout[:500])
         self.assertNotIn('secret', proc.stdout)
@@ -372,3 +376,142 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 complexity_scope.working_file('src/a.py')
         finally:
             os.chdir(cwd)
+
+    def decide(self, data, *scan, index=0, state='accepted', status=0, extra=()):
+        return self.cli('decision', 'set', data['items'][index]['id'], *scan,
+                        '--result', data['result'], '--write', '--state', state, '--reason',
+                        '已核实测试边界', *extra, status=status).split()[0]
+
+    def test_settings(self):
+        shutil.copytree(KIT / 'tools', self.root / 'tools')
+        self.script = self.root / 'tools/complexity.py'
+        local = self.root / '.deliverykit.local.json'
+        local.write_text('{"hosts":["codex"]}')
+        self.cli('configure', '--auto', 'on', status=2)
+        self.cli('configure', '--auto', 'on', '--max-cc', '11', '--write')
+        self.tools = []
+        self.write('src/pkg/a.py', function('f', 13))
+        self.write('other/b.py', function('g', 16))
+        prefs = self.root / 'prefs.json'
+        config = dict(root=str(self.repo), maxCC=15, paths=['src/pkg'])
+        prefs.write_text(json.dumps(config))
+        scan = ['--worktree', '--config', prefs, '--path', 'src']
+        self.assertEqual(self.data(*scan)['items'], [])
+        data = self.data(*scan, '--max-cc', '12')
+        self.assertEqual(data['paths'], ['src/pkg'])
+        self.assertEqual(data['counts'], {'review': 1})
+        self.assertEqual(self.data('--worktree')['thresholds']['CC'], 11)
+        self.assertEqual(self.data('--worktree', '--no-personal', status=1)['thresholds']['CC'], 10)
+        self.cli('--worktree', '--config', prefs, '--path', 'other', status=2)
+        for bad in [dict(root='/'), dict(maxCC=True), dict(paths=[]), dict(paths=['../']),
+                    dict(ruff='/tmp/ruff')]:
+            prefs.write_text(json.dumps({**config, **bad}))
+            self.cli(*scan, '--max-cc', '12', status=2)
+        self.cli('configure', '--auto', 'off', '--write')
+        settings = json.loads(local.read_text())
+        self.assertFalse(settings['complexity']['auto'])
+        self.assertEqual(settings['hosts'], ['codex'])
+
+    def test_personal_reuse(self):
+        self.write('src/a.py', function('f', 8))
+        self.commit()
+        self.write('src/a.py', function('f', 15))
+        scan = ['--worktree', '--path', 'src']
+        data = self.data(*scan)
+        self.cli('decision', 'set', 'Q001', *scan, '--result', data['result'], status=2)
+        self.assertFalse((self.root / '.deliverykit').exists())
+        rid = self.decide(data, *scan)
+        self.assertIn(rid, self.cli('decision', 'list', '--path', 'src', '--rule', 'CC'))
+        self.assertNotIn(rid, self.cli('decision', 'list', '--path', 'other'))
+        self.assertNotIn('Q001', self.cli(*scan))
+        self.assertIn('已接受', self.cli(*scan, '--show-all'))
+        self.assertIn('Q001', self.cli(*scan, '--ignore-decisions'))
+        self.write('src/a.py', '\n' + function('f', 15))
+        self.assertEqual(self.data(*scan)['quiet'], 1)
+        self.assertEqual(self.data(*scan, '--max-cc', '13')['quiet'], 0)
+        for source in (function('f', 18), function('f', 15).replace('return 1', 'return 2')):
+            self.write('src/a.py', source)
+            self.assertEqual(self.data(*scan)['quiet'], 0)
+        self.decide(data, *scan, status=2)
+        self.write('src/a.py', function('f', 15))
+        self.commit()
+        self.assertEqual(self.data('--snapshot')['quiet'], 1)
+        self.assertEqual(self.data('--target', 'HEAD~1')['quiet'], 1)
+        original = self.repo
+        self.git('worktree', 'add', '-q', '--detach', self.root / 'linked')
+        self.repo = self.root / 'linked'
+        self.assertEqual(self.data('--snapshot')['quiet'], 1)
+        self.git('clone', '-q', str(original), str(self.root / 'copy'))
+        self.repo = self.root / 'copy'
+        self.assertEqual(self.data('--snapshot')['quiet'], 0)
+        self.repo = original
+        self.tool.write_text(self.tool.read_text().replace('1.2.3', '2.0.0'))
+        self.assertEqual(self.data('--snapshot')['quiet'], 0)
+
+    def test_personal_paging_and_corruption(self):
+        self.write('a.py', 'print(defined)\n' + ''.join(function('f'+str(i), 15) for i in range(7)))
+        scan = ['--worktree']
+        data = self.data(*scan)
+        self.decide(data, *scan, state='deferred', status=2)
+        self.decide(data, *scan, state='deferred', extra=['--until','2000-01-01T00:00:00Z'], status=2)
+        rid = self.decide(data, *scan, state='false-positive')
+        self.write('a.py', '\n' + (self.repo / 'a.py').read_text())
+        data = self.data(*scan)
+        self.assertEqual(data['quiet'], 1)
+        self.assertEqual(data['counts']['alert'], 8)
+        self.assertIn('匹配 7', self.cli(*scan))
+        self.assertIn('--show-all --offset 5', self.cli(*scan, '--show-all'))
+        self.cli('decision', 'revoke', 'Q001', '--write', status=2)
+        self.cli('decision', 'revoke', rid, '--write')
+        self.cli(*scan, '--offset', '5', '--result', data['result'], status=2)
+        self.decide(self.data(*scan), *scan, state='deferred', extra=['--until','2099-01-01T00:00:00Z'])
+        path = next((self.root / '.deliverykit/complexity').glob('*.json'))
+        self.assertNotIn('print(defined)', path.read_text())
+        before = self.data(*scan)
+        self.assertEqual(before['quiet'], 1)
+        sys.path.insert(0, str(KIT / 'tools'))
+        try:
+            from review_scope import digest
+        finally:
+            sys.path.pop(0)
+        store = json.loads(path.read_text())
+        for r in store['records'].values():
+            if r['state'] == 'deferred':
+                r['until'] = '2000-01-01T00:00:00Z'
+        store['checksum'] = digest([path.name, store['records']])
+        path.write_text(json.dumps(store))
+        self.assertEqual(self.data(*scan)['quiet'], 0)
+        self.cli(*scan, '--offset', '5', '--result', before['result'], status=2)
+        path.write_text('{}')
+        self.assertIn('处置匹配不完整', self.cli(*scan, status=1))
+        self.assertEqual(self.data(*scan, status=1)['quiet'], 0)
+        self.assertEqual(path.read_text(), '{}')
+        self.cli(*scan, '--ignore-decisions')
+
+    def test_personal_close(self):
+        self.write('a.py', function('f', 15))
+        scan = ['--worktree']
+        rid = self.decide(self.data(*scan), *scan)
+        self.write('a.py', function('f', 8))
+        partial = self.data(*scan, '--path', 'a.py')
+        self.cli('decision', 'resolve', rid, *scan, '--path', 'a.py', '--write',
+                 '--result', partial['result'], status=2)
+        fixed = self.data(*scan)
+        self.assertEqual(fixed['closable'], [rid])
+        self.cli('decision', 'resolve', rid, *scan, '--write', '--result', fixed['result'])
+        self.write('a.py', function('f', 15))
+        self.assertEqual(self.data(*scan)['quiet'], 0)
+        self.write('a.py', function('f', 15) * 2)
+        self.decide(self.data(*scan), *scan, status=2)
+
+    def test_personal_java_cpd(self):
+        for name in ['A.java','B.java']:
+            self.write(name, '// finally\n')
+        self.commit()
+        scan = ['--snapshot', '--duplicates']
+        self.decide(self.data(*scan), *scan)
+        self.decide(self.data(*scan), *scan, index=2)
+        self.assertEqual(self.data(*scan)['quiet'], 2)
+        self.write('B.java', '// finally changed\n')
+        self.commit()
+        self.assertEqual(self.data(*scan)['quiet'], 1)

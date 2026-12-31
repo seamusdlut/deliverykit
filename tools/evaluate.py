@@ -9,7 +9,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import upstream as u
 
-CASES = u.ROOT/'tests/eval'
+CASES = u.ROOT/'tools/resources/eval'
 SUITES = {'all':'', 'design':'D', 'cr':'C'}
 COSTS = ('tokens','calls','prompts','corrections')
 CONTEXT = ('host','model','conditions')

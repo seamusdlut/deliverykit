@@ -184,6 +184,19 @@ def clean_checkout(head):
             and commit('HEAD') == head)
 
 
+def coverage_prefixes(values):
+    require(isinstance(values, list), 'invalid coverage paths')
+    prefixes = []
+    for value in values:
+        require(isinstance(value, str), 'invalid coverage paths')
+        prefix = value.removesuffix('/')
+        require(prefix.strip() and not prefix.startswith('/') and '..' not in prefix.split('/')
+                and str(Path(prefix)) == prefix and prefix != '.' and not set('*?[]').intersection(prefix),
+                'invalid coverage paths')
+        prefixes.append(prefix)
+    return prefixes
+
+
 def validation(scope, request):
     """Classify reported results, never grant coverage or approval."""
     previous = request['previous']
@@ -202,13 +215,13 @@ def validation(scope, request):
         require(status in ('passed', 'failed', 'blocked', 'skipped', 'not_run'), 'invalid validation result')
         field(check, 'command')
         field(check, 'evidence')
-        prefixes = check.get('paths', [])
-        require(isinstance(prefixes, list) and all(isinstance(x, str) and x.strip() and
-                not x.startswith('/') and '..' not in x.split('/') and str(Path(x)) == x
-                and x != '.' and not set('*?[]').intersection(x) for x in prefixes), 'invalid coverage paths')
+        prefixes = coverage_prefixes(check.get('paths', []))
         if status == 'passed':
             affected = any(f == x or f.startswith(x+'/') for x in prefixes for f in files)
             status = ('current' if same else 'prior_paths_unchanged'
                       if stable and prefixes and not affected else 'needs_rerun')
-        results.append(dict(check, classification=status))
+        result = dict(check, classification=status)
+        if 'paths' in check:
+            result['paths'] = prefixes
+        results.append(result)
     return dict(candidate=scope['candidate'], checks=results)

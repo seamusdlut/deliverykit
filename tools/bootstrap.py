@@ -58,14 +58,38 @@ def sync(offline=False, refresh=False):
     u.verify(data)
 
 
+def check_product(hosts):
+    import evaluate
+    from paths import local_links, resolve_link
+
+    u.guide_sections()
+    evaluate.suite('all')
+    for folder in install.folders(hosts):
+        for name in env.SKILLS:
+            install.validate(name, folder)
+    pages = [env.ROOT/'README.md']
+    for folder in ('skills', 'adapters', 'docs'):
+        pages.extend((env.ROOT/folder).rglob('*.md'))
+    for page in pages:
+        for _, link in local_links(page.read_text(encoding='utf-8')):
+            target = resolve_link(page, link)
+            if target.relative_to(env.ROOT).parts[0] == 'dev':
+                raise ValueError(f'产品依赖研发文件：{page} -> {link}')
+    print('上游、技能入口、文档引用和评测题库检查通过')
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('command',nargs='?',default='bootstrap',
-                   choices=['bootstrap','sync','install','uninstall','doctor','upgrade'])
+                   choices=['bootstrap','check','sync','install','uninstall','doctor','upgrade'])
     p.add_argument('--host',action='append',choices=env.HOSTS)
     p.add_argument('--offline',action='store_true')
     args = p.parse_args()
     hosts = args.host or env.SETTINGS.get('hosts',['shared'])
+    if args.command == 'check':
+        u.verify(u.load())
+        check_product(hosts)
+        return 0
     if args.command == 'doctor':
         return doctor.check(hosts)
     if args.command == 'uninstall':
@@ -73,6 +97,7 @@ def main():
         return 0
     if args.command == 'install':
         u.verify(u.load())
+        check_product(hosts)
         install.manage('install',hosts)
         return 0
     with env.exclusive(Path(__file__)):
@@ -81,9 +106,9 @@ def main():
             import update_upstream
             for repo in env.ORIGINS:
                 update_upstream.check(repo, not args.offline)
-            print('仅检查。按来源选择版本后用 update_upstream.py prepare 生成候选。')
+            print('仅检查，保留当前锁定版本。')
             return 0
-        subprocess.run([env.PYTHON,'-I','-B',str(env.ROOT/'tests/check.py')],check=True)
+        check_product(hosts)
         if args.command == 'sync':
             install.record()
             return 0

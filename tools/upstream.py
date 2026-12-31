@@ -9,13 +9,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / 'upstream.lock'
-GUIDE = 'docs/review-scope.md'
+GUIDE = 'docs/reference/review-scope.md'
 TABLE = ROOT / 'skills/delivery-mode/principles.md'
 NATIVE = {name: f'skills/{name}/SKILL.md' for name in ('automate-me','poteto-mode')}
 REPOS = ('pstack', 'superpowers', 'mattpocock-skills')
 sys.path.insert(0, str(ROOT/'tools'))
 import environment as env
-from paths import MAINTENANCE_SCRIPTS
 from lib.validation import require, unique
 GIT, ENV = env.GIT, env.ENV
 
@@ -26,11 +25,11 @@ def digest(data):
 
 def snapshot():
     h = hashlib.sha256()
-    files = [LOCK, ROOT/GUIDE, *ROOT.glob('tools/**/*.py'),
-             *(ROOT/'scripts'/name for name in MAINTENANCE_SCRIPTS),
+    files = [LOCK, *ROOT.glob('docs/**/*.md'), *ROOT.glob('tools/**/*.py'),
+             *ROOT.glob('tools/resources/eval/*.json'),
              *ROOT.glob('adapters/**/*'), *ROOT.glob('skills/**/*')]
     for p in sorted(files):
-        if p.is_file() and p.suffix in ('.py', '.md', '.yaml', '.lock'):
+        if p.is_file() and p.suffix in ('.py', '.md', '.yaml', '.lock', '.json'):
             h.update(str(p.relative_to(ROOT)).encode() + b'\0' + hashlib.sha256(p.read_bytes()).digest())
     return h.hexdigest()
 

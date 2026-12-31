@@ -130,13 +130,22 @@ def main():
     options = scope_parser()
     p = argparse.ArgumentParser(parents=[options], allow_abbrev=False)
     p.add_argument('action', choices=['project','staged','options','collect','verify','delta','reuse',
-                                      'compat','prepare','draft','summary','validation','rules'])
+                                      'compat','merge-check','prepare','draft','summary','validation','rules'])
     p.add_argument('--merge-target')
     p.add_argument('--root-only', action='store_true')
     p.add_argument('--options', help='JSON returned by options, instead of individual scope flags')
     p.add_argument('--compat',action='store_true',help='opt in to isolated branch check during prepare')
     p.add_argument('--remote-tip',help='observed target commit for prepare, no network access')
+    p.add_argument('--expect-head')
+    p.add_argument('--expect-target')
+    commands = p.add_mutually_exclusive_group()
+    commands.add_argument('--checks', action='store_true', help='read approved check plan from stdin')
+    commands.add_argument('--verify-report', action='store_true', help='recheck previous report without execution')
+    commands.add_argument('--run', nargs=argparse.REMAINDER, help='merge-check only, explicit executable and arguments')
     args = p.parse_args()
+    if args.action != 'merge-check':
+        require(not args.checks and not args.verify_report and args.run is None and args.expect_head is None and args.expect_target is None,
+                'execution options require merge-check')
     # local_git deliberately strips ambient Git settings. Never report a match
     # for the default repository/index when the caller selected another one.
     for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'):
@@ -192,9 +201,29 @@ def main():
     if args.options is not None:
         require(isinstance(saved['binding'], dict), 'invalid options binding')
         args.bound = saved['binding']
-    if args.action=='compat':
+    if args.action in ('compat','merge-check'):
         require(args.target and not args.worktree,'compat checks committed branches only')
-        result = checked_compatibility(args,identity(args))
+        if args.action == 'merge-check':
+            # Bind the same rules, behaviors and acceptance items as the review.
+            scope = collect(args)
+            meta = dict(scope['meta'], candidate=scope['candidate'])
+        else:
+            meta = identity(args)
+        plan = previous = None
+        if args.verify_report:
+            data = json.load(sys.stdin,object_pairs_hook=unique)
+            plan, previous = data['plan'], data['previous']
+            require(isinstance(previous,dict) and isinstance(plan,dict), 'expected plan and previous report')
+        elif args.action=='merge-check':
+            require((args.expect_head,args.expect_target)==(meta['head'],meta['target']),
+                    'missing or stale --expect-head / --expect-target')
+            if args.checks:
+                plan = json.load(sys.stdin,object_pairs_hook=unique)
+                require(isinstance(plan,dict), 'expected check plan')
+            else:
+                require(args.run, 'provide --run, --checks or --verify-report')
+                plan = dict(checks=[dict(id='single',level='L2',argv=args.run)])
+        result = checked_compatibility(args,meta,plan,previous)
         print(json.dumps(result))
         return COMPAT_EXIT[result['status']]
     version = snapshot() if args.action in ('collect','prepare','summary','verify','validation','rules') else None

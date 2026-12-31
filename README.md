@@ -4,9 +4,9 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 换机器时可同步工作流和个人偏好。项目规则、操作权限和日志访问范围以当前环境为准。
 
-[首次安装](#新机器开始使用) · [常用指令](#日常使用) · [设计目标与原则](docs/design.md#设计目标) · [流程图](docs/playbooks.md) · [CR 快捷指令](#当前分支快捷指令) · [分批验收](#分批交付) · [中途纠偏](#任务中途纠偏) · [复盘](#从复盘到修复) · [规则审计](#规则审计和效果评估)
+[首次安装](#新机器开始使用) · [常用指令](#日常使用) · [设计目标与原则](docs/guides/principles.md#设计目标) · [流程图](docs/guides/playbooks.md) · [CR 快捷指令](#当前分支快捷指令) · [分批验收](#分批交付) · [中途纠偏](#任务中途纠偏) · [复盘](#从复盘到修复) · [规则审计](#规则审计和效果评估)
 
-[交付规范索引](skills/delivery-mode/standards/README.md) · [工程目录与维护](docs/engineering/layout.md)
+[交付规范索引](skills/delivery-mode/standards/README.md) · [产品文档](docs/README.md)
 
 ## 日常使用
 
@@ -14,7 +14,7 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 **想审当前分支？** 只看结论用 `cr`，希望 AI 同时修复并复验用 `cr-fix`。[查看完整写法](#当前分支快捷指令)。
 
-**想在本地检查 Python 或 Java？** [检查工作区、分支、存量模块或 AI 写完的代码](docs/local-complexity.md#检查范围与执行时机)。支持[按需安装工具和按项目设置规则](docs/local-complexity.md#工具安装和项目规范)，可选[读取已有覆盖率报告、检查测试代码及变化](docs/local-complexity-b6.md)。delivery-mode 仅在本人明确开启后执行[生成后检查](docs/local-complexity.md#生成后检查)。可按项目启用，手动扫描独立使用。
+**想在本地检查 Python 或 Java？** [检查工作区、分支、存量模块或 AI 写完的代码](docs/guides/local-complexity.md#检查范围与执行时机)。支持[按需安装工具和按项目设置规则](docs/guides/local-complexity.md#工具安装和项目规范)，可选[读取已有覆盖率报告、检查测试代码及变化](docs/guides/test-coverage.md)。delivery-mode 仅在本人明确开启后执行[生成后检查](docs/guides/local-complexity.md#生成后检查)。可按项目启用，手动扫描独立使用。
 
 ### 从想法到交付
 
@@ -51,7 +51,7 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 四条指令默认只审**共同祖先到当前工作区的最终净变化**，含未被忽略的未跟踪文件。一个文件改过多次又恢复原状，就跳过。暂存后又修改，只审最终内容。只想看已提交内容时，直接说“只审当前 PR 的 HEAD”。
 
-无需先合并目标分支。审核会另查目标分支的新变化是否影响本次交付。无法确认远端最新版本时，会说明实际使用的本地版本和限制。
+无需先合并目标分支。分支分叉涉及代码或构建配置时，主审会按[合并结果验证](skills/delivery-mode/playbooks/review-verification.md#合并结果验证)检查合并后的构建和测试，高风险变化还要验证关键行为。脚本根据双方变化判定最低验证级别，批量运行主审核准的命令，并列出缺项。复用前会核对版本和检查计划。临时合并只覆盖已提交内容。必需检查无法完成时标为未证，不能判定可合入。无法确认远端最新版本时，会说明实际使用的本地版本和限制。
 
 普通 `cr` 和 `cr-fix` 首审按风险选人。轻量由主审自审，标准默认一名独立审查员，深度默认两名互不交流的审查员。深度审核中，一人按 DeliveryKit 指定方法检查，另一人自主选择获准的 Skill 或直接分析。两人都查业务规格和工程标准，主审核实分歧与关键路径。优先使用不同模型。普通审核缺人时会说明谁实际审了哪些内容，强制独立要求不能用自审替代。
 
@@ -77,7 +77,7 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 
 已明确本次只做 B1 时，直接用 `cr` 或 `cr-fix` 即可。**批次限定验收和修复范围，实际变更仍全部检查。** 例如，B1 只承诺金额计算，B2 才做页面展示。B1 审核不会把缺少新页面当成缺陷，但仍会检查改动是否破坏旧页面。
 
-批次归属不明时先核实，不修争议项。`--batch` 与 `--all` 不能同时用。`--all` 只用于 `cr` 和 `re cr`，不支持 `cr-fix --all` 或 `re cr-fix --all`。详见[分批验收示例](docs/design.md#分批验收与范围控制)。
+批次归属不明时先核实，不修争议项。`--batch` 与 `--all` 不能同时用。`--all` 只用于 `cr` 和 `re cr`，不支持 `cr-fix --all` 或 `re cr-fix --all`。详见[分批验收示例](docs/guides/principles.md#分批验收与范围控制)。
 
 ## 选择审核范围
 
@@ -90,7 +90,7 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 | 核实别人提出的 CR 意见 | `$delivery-mode 只核实下面这些 CR 意见，区分误报、值得修和可延期的问题，先不修改。` |
 | 只复验上轮修复 | `$delivery-mode 复验上轮修复，检查原问题是否消失、是否引入新问题。` |
 
-审核分别核对业务目标和工程规范。完整读取候选版本的适用项目规约，逐份记录依据。仅有关键词检索结果时工程审核不能通过。发现方案、实现或测试不一致时，先判断应改哪一方。详见[双向核实规则](skills/delivery-mode/playbooks/review-deviation.md)、[架构判断](skills/delivery-mode/standards/design/architecture.md)和[审核范围与证据复用](docs/review-scope.md)。
+审核分别核对业务目标和工程规范。完整读取候选版本的适用项目规约，逐份记录依据。仅有关键词检索结果时工程审核不能通过。发现方案、实现或测试不一致时，先判断应改哪一方。详见[双向核实规则](skills/delivery-mode/playbooks/review-deviation.md)、[架构判断](skills/delivery-mode/standards/design/architecture.md)和[审核范围与证据复用](docs/reference/review-scope.md)。
 
 重构直接用 `cr`。纯重构核对原有行为是否保持。新增功能同时改写旧路径时，分别验证获准的变化和旧调用方仍依赖的行为。例如新增批量排序，还要检查旧入口是否仍保留输入顺序。
 
@@ -128,7 +128,7 @@ $delivery-mode 采纳候选 1，允许修改对应模块和回归测试。用历
 
 [实施剧本](skills/delivery-mode/playbooks/implement.md)按需读取 `correct` 和 `correct-proof`，无需另装命令。缺少历史案例时，报告会标明哪些结论尚未验证。合成样本不能替代历史证据。
 
-采纳时在现有交接中说明历史反例、预期改善和不能退化的结果。后续可按[改进效果核对](docs/evaluation.md#改进效果核对)追踪收益。没有可比样本时只报告已验证的行为。
+采纳时在现有交接中说明历史反例、预期改善和不能退化的结果。后续可按[改进效果核对](docs/reference/evaluation.md#改进效果核对)追踪收益。没有可比样本时只报告已验证的行为。
 
 ```text
 $automate-delivery 结合本次任务和已提供的上次交接，复盘路径定位改动是否减少返工，检查跨宿主兼容性。没有证据就列出缺口。
@@ -147,13 +147,13 @@ $automate-delivery 结合本次任务和已提供的上次交接，复盘路径�
 | `$automate-delivery eval cr` | 准备 15 个 CR 案例，检查已知漏报与干扰项 |
 | `$automate-delivery eval compare` | 对照两版同条件记录，列出退化项和成本变化 |
 
-[标准案例与离线评分](docs/evaluation.md#标准案例与离线评分)提供题目、判据和命令。没有独立结果时只准备材料，不自动调用模型。
+[标准案例与离线评分](docs/reference/evaluation.md#标准案例与离线评分)提供题目、判据和命令。没有独立结果时只准备材料，不自动调用模型。
 
 审计和评测均不读取会话日志。审计按[改进价值](#从复盘到修复)列出全部有效建议，采纳另行授权。只想看文件大小、重复句位置和失效链接时，在仓库根目录执行 `python3 -I -B tools/rule_audit.py`。脚本只提供线索，语义裁决由[规则审计](skills/automate-delivery/rules.md)完成。
 
 ## 新机器开始使用
 
-在 macOS 或 Linux 准备 Python 3.9+、时区数据和 Git。取得 DeliveryKit 源码后进入根目录运行以下命令。
+在 macOS 或 Linux 准备 Python 3.9+、时区数据和 Git。解压 DeliveryKit 产品包后进入根目录运行以下命令。
 
 ```bash
 python3 -I -B tools/bootstrap.py
@@ -168,12 +168,12 @@ python3 -I -B tools/bootstrap.py
 | 维护任务 | 在 DeliveryKit 根目录执行 |
 |---|---|
 | 检查环境 | `python3 -I -B tools/bootstrap.py doctor` |
-| 更新 DeliveryKit 源码后恢复锁定依赖 | `python3 -I -B tools/bootstrap.py sync` |
+| 更新 DeliveryKit 文件后恢复锁定依赖 | `python3 -I -B tools/bootstrap.py sync` |
 | 评估新上游，保留当前锁 | `python3 -I -B tools/bootstrap.py upgrade` |
-| 运行离线检查 | `python3 -I -B tests/check.py` |
+| 运行离线检查 | `python3 -I -B tools/bootstrap.py check` |
 | 卸载共享入口 | `python3 -I -B tools/bootstrap.py uninstall` |
 
-[安装与迁移](docs/installation.md) · [可选的 pstack 入口](docs/installation.md#可选的-pstack-原生入口) · [宿主兼容](docs/host-compatibility.md) · [上游维护](docs/upstream-maintenance.md) · [行为验收](tests/scenarios.md)
+[安装与迁移](docs/guides/installation.md) · [可选的 pstack 入口](docs/guides/installation.md#可选的-pstack-原生入口) · [宿主兼容](docs/guides/host-compatibility.md)
 
 ## 入口选择
 
@@ -181,12 +181,12 @@ python3 -I -B tools/bootstrap.py
 |---|---|---|
 | 调查、设计、实施、审核或交付 | `delivery-mode` | 默认安装 |
 | 复盘交付过程，找出值得改进的问题 | `automate-delivery` | 默认安装 |
-| 从工作习惯起草或更新个人模式 | `automate-me` | [可选安装](docs/installation.md#个人模式与文字校对) |
+| 从工作习惯起草或更新个人模式 | `automate-me` | [可选安装](docs/guides/installation.md#个人模式与文字校对) |
 | 单独精简一段文字 | `unslop` | 同上 |
 
 运行 `python3 -I -B tools/install.py install pstack` 可同时添加后两个入口。使用 `delivery-mode` 校对文档无需另装 `unslop`。
 
-其他辅助入口见[推荐安装](docs/installation.md#推荐安装)、[按需安装](docs/installation.md#按需安装)、[暂不建议独立安装](docs/installation.md#暂不建议独立安装)和[手动添加与移除](docs/installation.md#手动添加与移除)。
+其他辅助入口见[推荐安装](docs/guides/installation.md#推荐安装)、[按需安装](docs/guides/installation.md#按需安装)、[暂不建议独立安装](docs/guides/installation.md#暂不建议独立安装)和[手动添加与移除](docs/guides/installation.md#手动添加与移除)。
 
 ## 实验性复盘
 
@@ -220,7 +220,7 @@ python3 -I -B "$KIT/skills/automate-delivery/signals.py" --days 7 "$LOG1" "$LOG2
 
 查看每个会话用过哪些 Skill，单会话看 `workflow.skills`，多会话看 `summaries[].workflow.skills`。外部技能默认编号，需显示名称时加 `--skill-names`。选择、调用、读取分别统计，判断是否重复加载时请核对方式和结果。
 
-两条命令默认输出 [流程观测](docs/host-compatibility.md#流程观测)。单会话看 `workflow.steps` 和 `workflow.reviews`，跨会话先看 `workflow` 汇总，再查 `summaries` 里对应的会话。比如 V1 下的 C1 有完整回执，C2 没有回执，只能确认 C1 的记录完整。不要把 C1 的结论套到 C2 上。普通会话保留通用统计，中途启用或多技能协作时只按有依据的任务阶段判断，不计算全会话流程缺失率。
+两条命令默认输出 [流程观测](docs/guides/host-compatibility.md#流程观测)。单会话看 `workflow.steps` 和 `workflow.reviews`，跨会话先看 `workflow` 汇总，再查 `summaries` 里对应的会话。比如 V1 下的 C1 有完整回执，C2 没有回执，只能确认 C1 的记录完整。不要把 C1 的结论套到 C2 上。普通会话保留通用统计，中途启用或多技能协作时只按有依据的任务阶段判断，不计算全会话流程缺失率。
 
 将 `--days 7` 换成 `--since-update`，可从本机当前快照的启用时间开始统计。缺少启用记录时，先运行 `sync` 或指定固定窗口。
 
@@ -243,10 +243,6 @@ python3 -I -B "$SIG" --days 7 --semantic --focus S1:E3 "$LOG1" "$LOG2"
 
 第二条命令只取一条短句及相邻事件类型。用首次取样返回的编号替换 `S1:E3`，保持文件、顺序、版本和时间窗口一致。
 
-Qoder CLI 可传入明确指定的原生主日志或流式记录。原生格式已核对一份授权样本，其他版本仍需验证。统计无法证明所有操作都符合授权。参见[日志格式](docs/host-compatibility.md)和[复盘指标与限制](docs/design.md#8-复盘与数据边界)。
+Qoder CLI 可传入明确指定的原生主日志或流式记录。原生格式已核对一份授权样本，其他版本仍需验证。统计无法证明所有操作都符合授权。参见[日志格式](docs/guides/host-compatibility.md)和[复盘指标与限制](docs/guides/principles.md#复盘与数据边界)。
 
-## 延伸阅读
-
-[详细设计](docs/design.md) · [源码比较](docs/research/upstream-comparison-2026-12-26.md) · [pstack 核查](docs/research/pstack-audit.md)
-
-[融合效果评估与记录表](docs/evaluation.md) · [新会话验收场景](tests/scenarios.md)
+[交付原则](docs/guides/principles.md) · [融合效果评估与记录表](docs/reference/evaluation.md)

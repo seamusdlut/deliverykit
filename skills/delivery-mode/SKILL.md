@@ -10,7 +10,7 @@ description: 个人研发交付模式。显式选择后按目标处理只读调�
 
 用 `python3 -I -B "$KIT/tools/paths.py" --links "$DOC"` 列出当前文档的本地链接与绝对路径，按需读。DOC 取引用文档的路径。按宿主只读 `$KIT/adapters/codex.md`、`$KIT/adapters/qoder.md` 或 `$KIT/adapters/generic.md` 之一。
 
-个人代码质量自查、设置或分批复核读[本地质量检查](../../docs/local-complexity.md)。
+个人代码质量自查、设置或分批复核读[本地质量检查](../../docs/guides/local-complexity.md)。
 
 1. 在业务目录运行 `python3 -I -B "$KIT/tools/upstream.py" snapshot`，记结果为 S。读 [授权表](gates.md)。检查用户限制、项目与子目录指令及引用、相关已有决定、可用工具和证据。需要定位 Git 根目录时运行 `python3 -I -B "$KIT/tools/review_scope.py" project --root-only`。需要版本和工作区状态时用 project，基线另核。
 2. 按链接读当前剧本，已完整读取的同版本内容直接复用。需要剧本与版本的关联回执时，可改用 `python3 -I -B "$KIT/tools/upstream.py" playbook 名称 --expect "$S"`，名称取文件名去掉 .md。进度、恢复、查流程用 [调查](playbooks/investigate.md)，目标尚未定、要求方案、生成实施计划或自查计划用 [设计](playbooks/design.md)，有实验价值的分歧用 [原型](playbooks/prototype.md)，明确开发委托或明确采纳并授权实施复盘候选用 [实施](playbooks/implement.md)，需求、方案、代码的独立审核（含既有计划）、核实意见与复验用 [评审](playbooks/review.md)，提交或共享操作用 [交付](playbooks/delivery.md)。复合任务按依赖顺序转入下一步，不重复运行原生流程。复盘单独显式选 automate-delivery。

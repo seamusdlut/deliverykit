@@ -12,7 +12,7 @@
 
 ## eval
 
-读方法 `eval`。保留单项候选评估。专项委托按[评测文档](../../docs/evaluation.md)的“标准案例与离线评分”使用 `python3 -I -B "$KIT/tools/evaluate.py"`，数据仅来自本次指定的脱敏材料。
+读方法 `eval`。保留单项候选评估。专项委托按[评测文档](../../docs/reference/evaluation.md)的“标准案例与离线评分”使用 `python3 -I -B "$KIT/tools/evaluate.py"`，数据仅来自本次指定的脱敏材料。
 
 - `eval cr`、`eval design` 分别选 cr、design 题组。先 list 核对范围。已有独立裁决时用 score 核对。没有回放时给出待测编号、运行条件和首个自然输入，标未证。不得自行填通过。
 - `eval compare` 用 compare 核对两份同条件记录。缺一侧先说明缺口，不能把当前执行两次当新旧版本。先报退化和未证，再列成本差异和样本量。判据满足也不自动采纳。

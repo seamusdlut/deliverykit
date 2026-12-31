@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 
 from complexity_scope import collect, tree, validate
-from review_scope import git, paths, require, digest
+from review_scope import require, digest
 
 
 def written_paths(args, meta):
@@ -21,13 +21,9 @@ def capture(args):
     require(args.after_edit and (args.auto or args.after_edit == 'once'), '未启用生成后检查')
     meta = validate(args)
     selected = written_paths(args, meta)
-    pairs, gaps, _, _ = collect(meta)
-    require(not gaps and not ignored(meta), '起点有缺口，本次归因未核实')
+    pairs, gaps, _, _ = collect(meta, selected)
+    require(not gaps, '起点有缺口，本次归因未核实')
     return {p: (Path.cwd(), meta['head'], pairs.get(p)) for p in selected}
-
-
-def ignored(meta):
-    return paths(git('ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', *meta['paths']))
 
 
 def compare_start(meta, pairs, gaps, start):

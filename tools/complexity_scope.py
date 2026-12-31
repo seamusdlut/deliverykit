@@ -103,7 +103,23 @@ def working_file(name):
         os.close(directory)
 
 
-def workspace(selected, left, gaps, algo):
+def untracked_paths(selected):
+    # Ask Git for just the effective ignore path. Keep the actual file listing
+    # isolated from global hooks, filters and fsmonitor settings.
+    home = Path.home()
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    settings = dict(env.ENV, HOME=str(home), XDG_CONFIG_HOME=str(config))
+    del settings['GIT_CONFIG_GLOBAL']
+    result = subprocess.run(
+        [env.GIT, 'config', '--path', '--get', 'core.excludesFile'], env=settings, capture_output=True
+    )
+    require(result.returncode in (0, 1), '无法核对 Git 忽略设置')
+    ignore = os.fsdecode(result.stdout.removesuffix(b'\n')) if not result.returncode else str(config / 'git/ignore')
+    return paths(git('-c', 'core.excludesFile=' + ignore, 'ls-files', '--others',
+                     '--exclude-standard', '-z', '--', *selected))
+
+
+def workspace(selected, left, gaps, algo, written):
     names = set(left)
     indexed = {}
     for row in paths(git('ls-files', '-t', '--stage', '-z', '--', *selected)):
@@ -114,7 +130,7 @@ def workspace(selected, left, gaps, algo):
             gaps.add((name, '子模块未扫描'))
         names.add(name)
         indexed[name] = oid
-    extra = paths(git('ls-files', '--others', '--exclude-standard', '-z', '--', *selected))
+    extra = untracked_paths(selected)
     names.update(extra)
     # Only metadata is needed to distinguish unrelated edits from an empty diff.
     dirty = set(paths(git('diff-files','--name-only','--no-ext-diff','--no-textconv',
@@ -122,8 +138,24 @@ def workspace(selected, left, gaps, algo):
     dirty.update(extra)
     dirty.update(n for n in names if indexed.get(n)!=left.get(n,('',None))[1])
     sources = {n for n in names if n.endswith(('.py','.java','/'))}
-    right,contents = read_files(sources, left, gaps, algo)
-    return right,contents,bool(dirty-sources),bool(names)
+    visible = indexed.keys() | set(extra)
+    check_excluded((sources | set(written)) - visible, gaps)
+    right, contents = read_files(sources & visible, left, gaps, algo)
+    return right, contents, bool(dirty - sources), bool(names)
+
+
+def check_excluded(excluded, gaps):
+    # A former HEAD path may be untracked and ignored after git rm --cached.
+    # Distinguish an actual deletion without opening excluded file contents.
+    for name in excluded:
+        try:
+            os.lstat(name)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            gaps.add((name, '无法核对工作区路径'))
+        else:
+            gaps.add((name, '被忽略或未入选，未扫描'))
 
 
 def read_files(names, left, gaps, algo):
@@ -218,7 +250,7 @@ def load_pairs(changes, contents, gaps):
     return result
 
 
-def collect(meta):
+def collect(meta, written=()):
     selected = meta['paths']
     gaps = set()
     left = tree(meta['base'], selected) if meta['base'] else {}
@@ -226,7 +258,7 @@ def collect(meta):
     unrelated = False
     if work:
         algo = 'sha1' if len(meta['head']) == 40 else 'sha256'
-        right, contents, unrelated, matched = workspace(selected, left, gaps, algo)
+        right, contents, unrelated, matched = workspace(selected, left, gaps, algo, written)
         left = {k:v for k,v in left.items() if k.endswith(('.py','.java'))}
     else:
         right, contents = tree(meta['head'], selected), {}

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_scope import commit, digest, git, require
 from complexity_scope import collect, validate, select_paths
 import complexity_decisions as decisions
-from complexity_edit import compare_start, ignored, written_paths
+from complexity_edit import compare_start, written_paths
 from complexity_settings import apply_settings, configure, TOOLS
 from complexity_scan import scan, isolated_directory, versions
 from complexity_result import classify, finding, LIMITS, DIAGNOSTICS
@@ -70,9 +70,11 @@ def options(argv=None):
         mode.add_argument('--settings', action='store_true', help='查看生效设置，不读取源码')
         p.add_argument('--probe', action='store_true', help='查看设置时执行已配置工具的版本命令')
         p.add_argument('--interactive', action='store_true', help='保留一次测量，逐行查询，exit 结束')
-        p.add_argument('--after-edit', choices=['auto', 'once'], help='生成后按偏好或单次请求检查写入文件')
+    p.add_argument('--after-edit', choices=['auto', 'once'], help='生成后按偏好或单次请求检查写入文件')
     add_queries(p)
     args = p.parse_args(argv[1:] if decision else argv)
+    require(not args.after_edit or (args.worktree and args.path), '--after-edit 需要 --worktree 和 --path')
+    args.written = [str(Path(p)) for p in args.path]
     if decision:
         check_action(args)
     else:
@@ -92,8 +94,6 @@ def options(argv=None):
 
 def check_scan(args):
     require(not args.probe or args.settings, '--probe 需要 --settings')
-    require(not args.after_edit or (args.worktree and args.path), '--after-edit 需要 --worktree 和 --path')
-    args.written = [str(Path(p)) for p in args.path]
     if args.settings or args.interactive:
         require(not (args.json or args.detail is not None or args.top is not None
                      or args.limit is not None or args.offset is not None), '请先请求摘要')
@@ -172,16 +172,13 @@ def priority(row):
 
 
 def report(args, start=None):
-    generated = getattr(args, 'after_edit', None)
+    generated = args.after_edit
     require(not generated or generated == 'once' or args.auto, '未启用生成后检查')
     meta = validate(args)
-    if generated:
-        written_paths(args, meta)
-    pairs, gaps, candidate, empty = collect(meta)
+    written = written_paths(args, meta) if generated else ()
+    pairs, gaps, candidate, empty = collect(meta, written)
     initial_gaps = gaps.copy()
     work = meta.copy()
-    excluded = ignored(meta) if generated else []
-    gaps.update((p, '被忽略，未扫描') for p in excluded)
     if start is not None:
         require(generated, '编辑起点仅限生成后检查')
         pairs = compare_start(meta, pairs, gaps, start)
@@ -190,9 +187,8 @@ def report(args, start=None):
         args.ignore_decisions = True
     records, groups, versions = scan(args, pairs, gaps)
     if args.worktree:
-        _, second, actual, _ = collect(work)
-        if (candidate != actual or second != initial_gaps or commit('HEAD') != meta['head']
-                or (generated and excluded != ignored(work))):
+        _, second, actual, _ = collect(work, written)
+        if candidate != actual or second != initial_gaps or commit('HEAD') != meta['head']:
             gaps.add(('', '工作区读取期间变化，需重新扫描'))
         gaps.update(second)
     return build_report(args, meta, pairs, gaps, candidate, empty, records, groups, versions)

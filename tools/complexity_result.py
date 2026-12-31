@@ -242,13 +242,13 @@ def compare_diagnostics(ctx, path, pair, sides):
                 evidence=digest([symbols, context, line - prefix, col, message])
                 if len(new) == 1 and len(old) <= 1 and 0 < line <= len(source) else None,
                 move_hint=digest([code, raw.hex(), position, message])
-                if not ctx.snapshot and all(s is not None for s in pair) and not (old and new) else None,
+                if not ctx.snapshot and not (old and new) else None,
                 previous_line=old[0][0] if len(old) == 1 else None,
             )
 
 
 def mark_possible_moves(items):
-    # Compare unmatched evidence across surviving files and renamed owners.
+    # Compare unmatched evidence across added, deleted and surviving files and renamed owners.
     # Never infer a mapping or hide a finding on the strength of a hint.
     by_hint = defaultdict(list)
     for item in items:

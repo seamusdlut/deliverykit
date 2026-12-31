@@ -645,3 +645,46 @@ print(render(args, report(args, {})[0]))
             env=dict(os.environ, HOME=str(self.root)))
         for value in ('8→12', '8→15', '本次归因未核实'):
             self.assertIn(value, result)
+
+    def test_personal_git_ignores(self):
+        calls = self.count_tools()
+        self.write('private.py', function('internal', 17))
+        self.write('kept.py', function('public', 11))
+        self.commit()
+        self.git('rm', '--cached', 'private.py')
+        self.write('private.py', function('internal', 20))
+        self.write('new.py', function('new', 19))
+        self.write('kept.py', function('public', 12))
+        config = self.root / 'xdg'
+        (config / 'git').mkdir(parents=True)
+        (config / 'git/ignore').write_text('*.py\n')
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(config)):
+            scan = ['--worktree', '--after-edit', 'once', '--path', 'private.py', '--path', 'new.py']
+            data = self.data(*scan, status=1)
+            self.assertEqual(data['counts'], {'gap': 2})
+            self.assertFalse(calls.exists())
+            data = self.data('--worktree', status=1)
+            self.assertEqual([f['path'] for f in data['functions']], ['kept.py'])
+            (self.root / '.gitconfig').write_text('[core]\nexcludesFile = ~/personal\n')
+            (self.root / 'personal').write_text('new.py\n')
+            self.assertEqual(self.data(*scan, status=1)['functions'][0]['path'], 'private.py')
+            self.git('config', 'core.excludesFile', str(config / 'git/ignore'))
+            self.assertEqual(self.data(*scan, status=1)['counts'], {'gap': 2})
+
+    def test_move_with_one_surviving_path(self):
+        self.write('a.py', 'print(defined)\n')
+        self.write('b.py', 'pass\n')
+        self.commit()
+        (self.repo / 'a.py').unlink()
+        self.write('b.py', 'pass\nprint(defined)\n')
+        self.assertEqual(self.data('--worktree')['counts'], {'review': 2})
+        self.commit()
+        self.write('b.py', 'pass\n')
+        self.write('c.py', 'print(defined)\n')
+        self.assertEqual(self.data('--worktree')['counts'], {'review': 2})
+
+    def test_after_edit_decision(self):
+        self.write('f.py', function('f', 18))
+        scan = ['--worktree', '--after-edit', 'once', '--path', 'f.py']
+        self.decide(self.data(*scan), *scan)
+        self.assertEqual(self.data(*scan)['quiet'], 1)

@@ -14,6 +14,9 @@ from lib.git_ops import git, paths
 from lib.review.inventory import content, identity
 
 
+REGULAR = ('100644', '100755')
+
+
 def merge_attributes(meta):
     # The temporary bare index cannot reproduce versioned merge attributes.
     seen = set()
@@ -23,7 +26,7 @@ def merge_attributes(meta):
             if Path(name).name != '.gitattributes':
                 continue
             mode,_,oid = header.split()
-            if mode not in ('100644','100755'):
+            if mode not in REGULAR:
                 return True
             if oid not in seen:
                 seen.add(oid)
@@ -35,8 +38,56 @@ def merge_attributes(meta):
     return False
 
 
+def unsupported_entry(store, rows):
+    files, links = set(), []
+    for row in rows:
+        header, name = row.split('\t', 1)
+        mode, _, oid = header.split()
+        if mode in REGULAR:
+            files.add(name)
+        elif mode == '120000':
+            links.append((name, oid))
+        elif mode == '160000':
+            return 'submodule requires project verification: ' + name
+        else:
+            return 'unsupported tree entry: ' + name
+    if not links:
+        return None
+    # Only directories with tracked descendants exist after checkout-index.
+    directories = set()
+    for path in files.union(name for name, _ in links):
+        parent = path.rpartition('/')[0]
+        while parent and parent not in directories:
+            directories.add(parent)
+            parent = parent.rpartition('/')[0]
+    for name, oid in links:
+        target = os.fsdecode(env.local_git(store, 'cat-file', 'blob', oid))
+        if not direct_file_link(name, target, files, directories):
+            return 'unsupported symlink target: ' + name
+
+
+def direct_file_link(name, target, files, directories):
+    # Validate every intermediate component before allowing ".." to erase it.
+    parts = name.split('/')[:-1]
+    if target.startswith('/'):
+        return False
+    *parents, leaf = target.split('/')
+    for part in parents:
+        if part in ('', '.'):
+            continue
+        if part == '..':
+            if not parts:
+                return False
+            parts.pop()
+        else:
+            parts.append(part)
+            if '/'.join(parts) not in directories:
+                return False
+    return '/'.join([*parts, leaf]) in files
+
+
 def run_check(store, tree, rows, checks):
-    """Materialize only regular files. The caller must authorize the command separately."""
+    """Materialize the validated tree. The caller must authorize the command separately."""
     root = Path(store).parent
     work = root/'candidate'
     work.mkdir()
@@ -59,14 +110,23 @@ def run_check(store, tree, rows, checks):
 
 def unchanged(rows,work,tree):
     # Reject collisions and checkout conversions that change the tested bytes.
+    algorithm = 'sha1' if len(tree)==40 else 'sha256'
     for row in rows:
         header,name = row.split('\t',1)
         mode,_,oid = header.split()
         file = work/name
+        if mode == '120000':
+            if file.parent.resolve()!=file.parent or not file.is_symlink():
+                return False
+            target = os.fsencode(os.readlink(file))
+            blob = f'blob {len(target)}\0'.encode() + target
+            if hashlib.new(algorithm, blob).hexdigest()!=oid:
+                return False
+            continue
         if file.is_symlink() or not file.is_file() or file.resolve()!=file:
             return False
         size = file.stat().st_size
-        digest = hashlib.new('sha1' if len(tree)==40 else 'sha256', f'blob {size}\0'.encode())
+        digest = hashlib.new(algorithm, f'blob {size}\0'.encode())
         with file.open('rb') as stream:
             for chunk in iter(lambda: stream.read(65536), b''):
                 digest.update(chunk)
@@ -139,9 +199,9 @@ def compatibility(meta, checks=None):
             # An empty plan or a report recheck still needs a supported tree.
             if checks is not None:
                 rows = paths(env.local_git(temp,'ls-tree','-rz',tree))
-                if any(row.split(' ',1)[0] not in ('100644','100755') for row in rows):
-                    return dict(pair,tree=tree,status='unverified',
-                                reason='symlink, submodule or unsupported tree entry')
+                reason = unsupported_entry(temp, rows)
+                if reason:
+                    return dict(pair,tree=tree,status='unverified',reason=reason)
                 if checks:
                     return dict(pair,tree=tree,**run_check(temp,tree,rows,checks))
             return dict(pair,status='clean',paths=[],tree=tree)

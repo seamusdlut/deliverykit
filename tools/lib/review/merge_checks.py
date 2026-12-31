@@ -12,20 +12,50 @@ MANIFESTS = {'pom.xml', 'package.json', 'pyproject.toml', 'requirements.txt', 'g
 LEVELS = ('L1', 'L2', 'L3')
 
 
+def path_level(name):
+    path = Path(name.lower())
+    if (path.name in MANIFESTS or path.suffix in {'.sql','.proto','.graphql','.lock','.yaml',
+            '.yml','.toml','.ini','.properties','.json','.xml','.conf','.env'}
+            or {'migrations','migration','config'} & set(path.parts)):
+        return 'L3'
+    return 'L1' if path.suffix in {'.md','.rst','.adoc'} else 'L2'
+
+
 def minimum(meta):
     level = 'L1'
+    changed = set()
     for tip in {meta['head'], meta['target']} - {meta['base']}:
         # Include both names of renames, including code renamed to documentation.
-        names = git('diff', '--no-ext-diff', '--no-renames', '--ignore-submodules=none',
-                    '--name-only', '-z', meta['base'], tip, '--')
-        for name in paths(names):
-            path = Path(name.lower())
-            if (path.name in MANIFESTS or path.suffix in {'.sql','.proto','.graphql','.lock','.yaml',
-                    '.yml','.toml','.ini','.properties','.json','.xml','.conf','.env'}
-                    or {'migrations','migration','config'} & set(path.parts)):
-                return 'L3'
-            if path.suffix not in {'.md','.rst','.adoc'}:
-                level = 'L2'
+        diff = git('diff', '--no-ext-diff', '--no-renames', '--ignore-submodules=none',
+                   '--raw', '-z', meta['base'], tip, '--')
+        records = iter(paths(diff))
+        for header in records:
+            before, after = header[1:].split()[:2]
+            name = next(records)
+            changed.add(name)
+            level = max(level, path_level(name))
+            if {before, after} & {'120000', '160000'}:
+                level = max(level, 'L2')
+            if level == 'L3':
+                return level
+
+    # Changed links were classified above. Unchanged links can expose a
+    # documentation file as code or a build manifest on either side.
+    if changed:
+        for row in paths(git('ls-tree', '-rz', meta['base'])):
+            if not row.startswith('120000 '):
+                continue
+            header, name = row.split('\t', 1)
+            consumer = path_level(name)
+            if consumer <= level:
+                continue
+            target = os.fsdecode(git('cat-file', 'blob', header.split()[2]))
+            # Lexical matching only raises the floor. Checkout independently
+            # validates each directory and rejects indirect or external links.
+            if os.path.normpath(os.path.join(os.path.dirname(name), target)) in changed:
+                level = consumer
+                if level == 'L3':
+                    break
     return level
 
 

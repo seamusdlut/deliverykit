@@ -64,7 +64,7 @@ printf '%s' "$REPORT" | python3 -I -B "$R" summary --target refs/remotes/origin/
 
 按授权表确认允许临时写入后，分支审核单独运行 `python3 -I -B "$R" compat --target refs/remotes/origin/main`，目标沿用 collect 的实际引用。核对输出 head、target、base。祖先关系可直接判断。分叉时在项目外临时裸仓库用本地对象运行 Git merge-tree，结束自动清理。无冲突返回 clean 和退出码 0，冲突返回 conflict、paths 和退出码 1。无法检查返回 unverified 和退出码 2。无有效 JSON 或提交不一致时同样未证。verify 不启动模拟合并，不能替代此检查。结果仅覆盖所列本地提交的默认 Git 合并。分叉时检查基线、来源和目标的各级 .gitattributes。存在 binary 宏、合并或过滤属性等无法还原的配置时保守返回未证，不运行外部驱动。
 
-合并树验证按[验证规则](../../skills/delivery-mode/playbooks/review-verification.md#合并结果验证)执行。compat 和 prepare --compat 的 minimum 是脚本判定的最低级别，clean 仅证明 L1。工具检查共同祖先到双方提交的净变化，重命名两端都算。仅 .md、.rst、.adoc 或无变化默认 L1。其余至少 L2。常见依赖清单、配置、迁移、SQL、Proto 等路径触发 L3，具体匹配见 [minimum](../../tools/lib/review/merge_checks.py)。快进也计算门槛。路径无法识别全部业务风险，主审须补充必需项。
+合并树验证按[验证规则](../../skills/delivery-mode/playbooks/review-verification.md#合并结果验证)执行。compat 和 prepare --compat 的 minimum 是脚本判定的最低级别，clean 仅证明 L1。工具检查共同祖先到双方提交的净变化，重命名两端都算。仅改动 .md、.rst、.adoc 普通文件或无变化默认 L1。符号链接和子模块指针的增删改至少要求 L2。修改符号链接指向的文件时，同时按链接路径判级，取较高级别。其余至少 L2。常见依赖清单、配置、迁移、SQL、Proto 等路径触发 L3，具体匹配见 [minimum](../../tools/lib/review/merge_checks.py)。快进也计算门槛。路径无法识别全部业务风险，主审须补充必需项。
 
 从同一份 collect 取目标引用 TARGET_REF、来源完整提交 HEAD_OID 和目标完整提交 TARGET_OID。主审逐条审核后从标准输入提供 JSON 计划。以下只示范格式，程序、参数和检查项按实际项目替换，禁止直接采用仓库提供的命令清单。
 
@@ -83,7 +83,9 @@ python3 -I -B "$R" merge-check --target "$TARGET_REF" \
 
 required 列出全部项目必需和补充检查 ID，包括无法执行的项目。checks 仅列获准执行的命令，每项使用唯一 ID，argv 首项为程序绝对路径。全部计划校验后只展开一次合并树，依序共享临时目录和构建产物。首个失败、无法运行或受跟踪文件被改写时停止，剩余标 not_run。仅验证提交，结束清理。无项目 Git 元数据、未跟踪材料和本机依赖目录，使用系统默认 PATH、临时 HOME 和 TMPDIR，不继承用户凭据环境。命令输出到 stderr，勿转发原始日志。工具不提供安全沙箱。单项 --run 加程序绝对路径和参数等价于一项 ID 为 single 的 L2 检查。
 
-stdout 报告含 head、target、base、可用时的 tree、minimum、required、checks、missing 和计划摘要。L3 必须同时覆盖 L2 和 L3。每级至少一项通过且全部必需 ID 通过，才满足最低要求。passed（0）仍须核实命令和实际覆盖。failed 或 conflict（1）分别表示命令非零或合并冲突。必需项缺失、符号链接、子模块、不支持的配置、无法运行或单项超时（600 秒）均为 unverified（2）。无有效 JSON 一律未证。
+stdout 报告含 head、target、base、可用时的 tree、minimum、required、checks、missing 和计划摘要。L3 必须同时覆盖 L2 和 L3。每级至少一项通过且全部必需 ID 通过，才满足最低要求。passed（0）仍须核实命令和实际覆盖。failed 或 conflict（1）分别表示命令非零或合并冲突。必需项缺失、不支持的树条目或配置、无法运行或单项超时（600 秒）均为 unverified（2）。无有效 JSON 一律未证。
+
+合并树中的相对符号链接可直接指向树内受跟踪的普通文件。允许用 `..` 回到树内上级目录，经过的每级目录都必须在合并树中有受跟踪的文件。工具在执行前和每项结束后核对链接原文和文件内容。绝对路径、越界路径、经过非目录或缺失目录的路径、目录链接、断链和多级链接均为 unverified。子模块只记录提交指针，工具不拉取或初始化子模块，整棵树中存在子模块时仍为 unverified。可另核对同一合并结果的可信 CI 证据。
 
 复用前运行 `python3 -I -B "$R" merge-check --target "$TARGET_REF" --verify-report`，从标准输入提供 `{"plan":当前计划,"previous":原始完整报告}`。保持相同审核范围参数，包括额外规约 `--rule` 和行为检查 `--behavior`。工具重新核对双方提交、基线、合并树、范围、最低级别、计划和报告校验值，不执行计划。空计划和报告复核也检查合并配置与树条目。freshness 为 stale 时重新验证，current 仍须检查 status。校验值仅识别意外改动，不能证明来源可信或执行环境未变。可信 CI 证据按验证规则另核。
 

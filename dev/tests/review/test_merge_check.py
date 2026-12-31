@@ -70,7 +70,7 @@ class MergeCheckTests(KitCase):
         command = ['-c', 'raise SystemExit(99)']
         self.assertEqual(self.scope('merge-check', *self.options(), *command, code=1)['status'], 'conflict')
         self.git('checkout', 'base')
-        (self.project/'link').symlink_to('a')
+        (self.project/'link').symlink_to('../a')
         self.save('other', 'test')
         self.assertEqual(self.scope('merge-check', *self.options(), *command, code=2)['status'], 'unverified')
 
@@ -192,8 +192,74 @@ class MergeCheckTests(KitCase):
         self.assertEqual(result['status'], 'unverified')
         self.assertIn('L2', result['missing'])
 
+        result = self.batch(dict(checks=[self.step('unit')]), 2)
+        self.assertIn('libs/core', result['reason'])
+        self.assertEqual(result['checks'][0]['status'], 'not_run')
+
+    def test_existing_internal_link_survives_merge_and_revalidation(self):
+        (self.project/'docs').mkdir()
+        (self.project/'docs/link').symlink_to('../a')
+        (self.project/'via').symlink_to('docs/../a')
+        self.save('notes.md', 'baseline')
+        self.git('branch', '-f', 'base')
+        self.save('notes.md', 'topic')
+        self.assertEqual(self.batch(dict(checks=[]))['status'], 'passed')
+        self.git('checkout', 'base')
+        self.save('a', 'target')
+        self.git('checkout', 'topic')
+        plan = dict(checks=[self.step('unit',
+            'import os; assert os.readlink("docs/link")=="../a" and open("docs/link").read()==open("via").read()=="target"')])
+        result = self.batch(plan)
+        verified = self.scope('merge-check', '--target', 'base', '--verify-report',
+                              data=dict(plan=plan, previous=result))
+        self.assertEqual(verified['freshness'], 'current')
+
+    def test_changed_link_target_inherits_consumer_level(self):
+        (self.project/'src').mkdir()
+        (self.project/'src/app.py').symlink_to('../source.md')
+        (self.project/'package.json').symlink_to('manifest.md')
+        (self.project/'manifest.md').write_text('{}')
+        self.save('source.md', 'pass')
+        self.git('branch', '-f', 'base')
+        self.save('source.md', 'run()')
+        with self.subTest(consumer='code'):
+            self.assertEqual(self.scope('compat')['minimum'], 'L2')
+            self.assertEqual(self.batch(dict(checks=[]), 2)['missing'], ['L2'])
+        self.git('checkout', 'base')
+        self.save('manifest.md', '{"name":"demo"}')
+        self.git('checkout', 'topic')
+        with self.subTest(consumer='manifest'):
+            self.assertEqual(self.scope('compat')['minimum'], 'L3')
+            self.assertEqual(self.batch(dict(checks=[self.step('unit')]), 2)['missing'], ['L3'])
+
+    def test_link_retarget_stops_batch_even_with_same_resolved_file(self):
+        (self.project/'link').symlink_to('a')
+        self.save('other', 'test')
+        plan = dict(checks=[self.step('build', 'import os; os.unlink("link"); os.symlink("./a", "link")'),
+                            self.step('unit')])
+        result = self.batch(plan, 2)
+        self.assertIn('tracked files changed', result['checks'][0]['reason'])
+        self.assertEqual(result['checks'][1]['status'], 'not_run')
+
+    def test_unsupported_links_block_empty_and_nonempty_plans(self):
+        (self.project/'alias').symlink_to('a')
+        (self.project/'docs').mkdir()
+        (self.project/'docs/file').write_text('text')
+        link = self.project/'link'
+        for target in ('/etc/hosts', '../candidate/a', 'missing', 'docs', 'alias', 'link',
+                       'alias/../a', 'a/../a', 'missing/../a', 'docs/../../a'):
+            with self.subTest(target=target):
+                link.unlink(missing_ok=True)
+                link.symlink_to(target)
+                self.save('notes.md', target)
+                for checks in ([], [self.step('unit')]):
+                    result = self.batch(dict(checks=checks), 2)
+                    self.assertIn('link', result['reason'])
+                    if checks:
+                        self.assertEqual(result['checks'][0]['status'], 'not_run')
+
     def test_documentation_symlink_requires_project_verification(self):
         (self.project/'guide.md').symlink_to('a')
         self.git('add', 'guide.md')
         self.git('commit', '-m', 'link')
-        self.assertEqual(self.batch(dict(checks=[]), 2)['status'], 'unverified')
+        self.assertEqual(self.batch(dict(checks=[]), 2)['missing'], ['L2'])

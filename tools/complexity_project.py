@@ -84,7 +84,8 @@ def import_rules(tool, name):
     require(select_paths([name], True), '需要配置文件相对路径')
     require(name.endswith('.toml' if tool == 'ruff' else '.xml'), '请指定 TOML 或 XML 规则文件')
     name = str(Path(name))
-    require(tool != 'ruff' or Path(name).parent == Path('.'), '仅支持仓库根目录 Ruff 配置')
+    require(tool != 'ruff' or name in ('pyproject.toml', 'ruff.toml', '.ruff.toml'),
+            '请指定仓库根目录 pyproject.toml、ruff.toml 或 .ruff.toml')
     raw = working_file(name)
     require(raw and len(raw) <= 1024 * 1024, '配置文件不存在或超过 1 MiB')
     options = ruff_options(raw, name) if tool == 'ruff' else pmd_options(raw)

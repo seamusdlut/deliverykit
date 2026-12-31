@@ -246,8 +246,11 @@ def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, ver
         versions=versions,
         thresholds=limits,
         project_limits=args.project_limits,
-        profiles={k: digest(spec) for k, spec in args.profiles.items()},
-        rules=active_rules(args),
+        # Bind decisions to effective options, and the scan result to the exact import.
+        profiles={k: digest(spec['options']) for k, spec in args.profiles.items()},
+        profile_sources={k: digest(spec) for k, spec in args.profiles.items()},
+        rules=fixed_rules(args),
+        ruff_selection=args.profiles.get('ruff', {}).get('options'),
         python_version=args.python_version,
         java_version=args.java_version,
         duplicates=args.duplicates,
@@ -263,8 +266,10 @@ def build_report(args, meta, pairs, gaps, candidate, empty, records, groups, ver
     return data, original
 
 
-def active_rules(args):
-    return [*RUFF, *args.profiles.get('pmd', {}).get('options', PMD)]
+def fixed_rules(args):
+    # Project selectors and per-file ignores are resolved by Ruff itself.
+    ruff = () if 'ruff' in args.profiles else RUFF
+    return [*ruff, *args.profiles.get('pmd', {}).get('options', PMD)]
 
 
 def duplicate_count(args, groups, gaps):
@@ -473,10 +478,10 @@ def settings(args):
     validate(args)
     print('自动检查', '开' if args.auto else '关', '· 范围', short(','.join(args.path) or '全仓', 500))
     print('CC', short(args.max_cc, 32), args.cc_source, '· NLOC', args.limits['NLOC'], '· PARAM', args.limits['PARAM'],
-          '·', args.python_version, args.java_version, '· 诊断范围', *active_rules(args))
+          '·', args.python_version, args.java_version, '· 固定诊断', *fixed_rules(args))
     print('项目上限', args.project_limits or '未设置', '· 排除', short(','.join(args.exclude) or '无', 300))
     for tool, profile in args.profiles.items():
-        print(tool, '已导入规则子集', short(profile['path'], 200), profile['sha256'][:12],
+        print(tool, '按导入条件筛选', short(profile['path'], 200), profile['sha256'][:12],
               short(profile['options'], 220))
     return tool_status(args)
 

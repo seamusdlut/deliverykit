@@ -58,11 +58,12 @@ def versions(args, needed, cwd, gaps):
             )
             proc = invoke(tool, cwd, '--version')
             match = re.search(
-                rb'(?im)^(?:(?:ruff|pmd|lizard)\s+)?(\d+\.\d+(?:\.\d+)?[^\s]*)',
+                rb'(?im)^(?:(ruff|pmd|lizard)\s+)?(\d+\.\d+(?:\.\d+)?[^\s]*)',
                 proc.stdout + b'\n' + proc.stderr,
             )
             require(proc.returncode == 0 and match, 'version')
-            result[name] = match[1].decode()
+            require(not match[1] or match[1].decode().lower() == name, 'wrong tool')
+            result[name] = match[2].decode()
             tools[name] = tool
         except (OSError, ValueError, subprocess.SubprocessError):
             gaps.add(('', name + ' 不可用，请检查 --' + name + ' 的仓库外可信绝对路径'))

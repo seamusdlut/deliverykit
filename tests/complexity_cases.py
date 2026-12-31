@@ -746,6 +746,11 @@ print(render(args, report(args, {})[0]))
         self.assertEqual(data['items'][0]['basis'], 'project')
         self.assertNotIn('EqualsNull', data['rules'])
         self.decide(data, '--snapshot')
+        self.write('pmd.xml', '<!-- note -->' + (self.repo / 'pmd.xml').read_text())
+        self.cli('project', '--pmd-config', 'pmd.xml', '--write')
+        self.assertEqual(self.data('--worktree')['closable'], [])
+        self.commit()
+        self.assertEqual(self.data('--snapshot')['quiet'], 1)
         self.write('pmd.xml', '<ruleset><rule ref="https://example.invalid/foo"/></ruleset>')
         self.cli('--worktree', status=2)
         self.assertEqual(self.data('--snapshot')['quiet'], 1)
@@ -806,3 +811,46 @@ with patch.object(installer, 'provision', side_effect=OSError('offline')):
                        env=dict(os.environ, HOME=str(self.root)), check=True)
         self.assertEqual(list((self.root / '.deliverykit/tools').iterdir()), [])
         self.assertFalse((self.root / '.deliverykit.local.json').exists())
+
+    def test_exclusion_only_moves(self):
+        self.cli('project', '--exclude', 'generated', '--write')
+        self.write('generated/a.py', function('f', 15) + 'print(x,y)\n')
+        self.commit()
+        for src, dst in [('generated/a.py', 'a.py'), ('a.py', 'generated/a.py')]:
+            self.git('mv', src, dst)
+            work = self.data('--worktree')
+            self.commit()
+            self.assertEqual(work['counts'], {'review': 2})
+            self.assertEqual(self.data('--target', 'HEAD~1')['items'], work['items'])
+
+    def test_mismatched_tool_name(self):
+        self.tool.write_text(self.tool.read_text().replace("print('1.2.3')", "print('ruff 1.2.3')"))
+        settings = self.cli('--settings', '--probe', status=1)
+        self.assertIn('ruff 1.2.3', settings)
+        self.assertIn('pmd 不可用', settings)
+        self.assertIn('lizard 不可用', settings)
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), 'Ruff import uses tomllib')
+    def test_ruff_selection(self):
+        self.write('unrelated.toml', '[other]\nversion="1"')
+        self.cli('project', '--ruff-config', 'unrelated.toml', '--write', status=2)
+        self.write('.ruff.toml', '[lint]\nselect=["F"]\nignore=["F821"]')
+        self.cli('project', '--ruff-config', '.ruff.toml', '--write')
+        data = self.data('--worktree')
+        self.assertNotIn('F821', data['rules'])
+        self.assertEqual(data['ruff_selection'], {'select': ['F'], 'ignore': ['F821']})
+        self.assertNotIn('B006', self.cli('--settings'))
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), 'Ruff import uses tomllib')
+    def test_ruff_unrelated_metadata(self):
+        self.write('a.py', 'print(x,y)\n')
+        for version, ignore in [('1', ''), ('2', ''), ('2', 'ignore=["F401"]')]:
+            self.write('pyproject.toml', f'[project]\nversion="{version}"\n[tool.ruff.lint]\nselect=["F"]\n{ignore}')
+            if version != '1':
+                self.cli('--worktree', status=2)
+            self.cli('project', '--ruff-config', 'pyproject.toml', '--write')
+            data = self.data('--worktree')
+            if version == '1':
+                self.decide(data, '--worktree')
+            else:
+                self.assertEqual(data['quiet'], 0 if ignore else 1)

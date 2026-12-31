@@ -274,7 +274,7 @@ def comparison_context(args, names, records):
         for key in new.keys() - old.keys():
             for f in new[key]:
                 added.add(re.split(r'::|\.', f['name'])[-1].encode())
-    return Context(args.snapshot, bool(args.path), lost, gained, args.max_cc, added_names=frozenset(added))
+    return Context(args.snapshot, bool(args.path or args.exclude), lost, gained, args.max_cc, added_names=frozenset(added))
 
 
 def classify(args, pairs, records, gaps):

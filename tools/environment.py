@@ -21,7 +21,7 @@ ENV = dict(PATH=os.defpath, LC_ALL='C', GIT_CONFIG_NOSYSTEM='1',
 
 def config(path=CONFIG):
     data = json.loads(path.read_text(encoding='utf8')) if path.exists() else {}
-    if not isinstance(data, dict) or set(data) - {'hosts','upstreams','timezone','tools'}:
+    if not isinstance(data, dict) or set(data) - {'hosts','upstreams','timezone','tools','complexity'}:
         raise ValueError('invalid machine settings')
     hosts = data.get('hosts', ['shared'])
     paths = data.get('upstreams', {})
@@ -31,6 +31,20 @@ def config(path=CONFIG):
             or not isinstance(tools, dict) or set(tools) - {'git','python'}
             or not all(isinstance(x, str) and x for x in [*paths.values(), *tools.values()])):
         raise ValueError('invalid host, repository or tool')
+    prefs = data.get('complexity', {})
+    minimums = {'min_line', 'min_branch', 'min_diff_line', 'min_diff_branch'}
+    if not isinstance(prefs, dict) or prefs.keys() - {'auto','maxCC','lizard','ruff','pmd', *minimums}:
+        raise ValueError('未知 complexity 配置')
+    for key in minimums & prefs.keys():
+        if type(prefs[key]) is not int or not 0 <= prefs[key] <= 100:
+            raise ValueError('complexity.' + key + ' 需要 0 至 100 的整数')
+    if type(prefs.get('auto', False)) is not bool:
+        raise ValueError('complexity.auto 需要布尔值')
+    if type(prefs.get('maxCC', 10)) is not int or prefs.get('maxCC', 10) <= 0:
+        raise ValueError('complexity.maxCC 需要正整数')
+    for name in ('lizard','ruff','pmd'):
+        if name in prefs and not isinstance(prefs[name], str):
+            raise ValueError('complexity.' + name + ' 需要路径字符串')
     return data
 
 

@@ -29,6 +29,7 @@ macOS 也可双击 `Install-DeliveryKit.command`。安装程序先查找上游�
 ```
 
 - 每个上游独立查找，先看显式路径，再查同级同名且 origin 匹配的 Git 仓库，最后查 .upstreams 下的托管裸仓库。相对路径从 DeliveryKit 根解析。显式路径错误直接报错，不悄悄换来源。
+- 可选的 [Python 和 Java 自查设置](local-complexity.md#保存个人偏好和复核结论)由 complexity.py configure 写入同一文件的 complexity 字段。doctor 只检查已配置路径是否可执行，失效路径不影响其他功能。迁移包不含设置和处置记录。
 - 外部仓库只读，必须已有锁定提交。若缺对象，在获准后单独更新该仓库，或配置到另一份完整的同源仓库。仅接受指定 GitHub 仓库的标准 HTTPS 或 git@github.com 地址。托管下载使用固定 HTTPS 地址，不继承个人 Git 配置。
 - Git 默认从系统标准搜索路径解析。需要其他位置时填写可信可执行文件的绝对路径。Python 默认使用启动解释器，配置值用于测试子进程。首次启动仍需手动使用可用的 Python。不要使用他人提供的本机配置。
 - 离线环境先准备完整的上游 Git 对象和正确 origin，然后运行 `python3 -I -B tools/bootstrap.py --offline`。缺对象时直接报错。只有源文件的压缩包不能代替 Git 对象。

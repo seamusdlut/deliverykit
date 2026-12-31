@@ -32,6 +32,7 @@ if '--csv' in args:
 elif args[0]=='cpd':
     paths=list(Path(args[-1]).glob('*'))
     root='<pmd-cpd>'+''.join('<file path="%s"/>'%p for p in paths)
+    paths=[p for p in paths if 'unique fixture' not in p.read_text()]
     if len(paths)>1:
         root+='<duplication tokens="101">'+''.join('<file path="%s" line="1"/>'%p for p in paths)+'</duplication>'
     print(root+'</pmd-cpd>')
@@ -1146,3 +1147,83 @@ for operation in (capture, report):
         self.assertEqual([i['kind'] for i in result['items'] if i['rule'] == 'F821'],
                          [i['kind'] for i in plain['items'] if i['rule'] == 'F821'])
         self.assertEqual(result['coverage']['python']['line']['status'], 'unknown')
+
+    def test_review_b6_production_move(self):
+        self.write('tests/old.py', 'n=1\n'*5)
+        self.commit()
+        self.write('src/quota.py', 'n=1\n'*5)
+        (self.repo/'tests/old.py').unlink()
+        args = self.python_report()
+        self.cli('project', *args[2:-1], '--test-path', 'tests', '--write')
+        command = ['--worktree', '--confirm-coverage']
+        measured = self.data(*command)['coverage']['python']
+        self.assertEqual(measured['line']['total'], 5)
+        self.assertEqual(self.data(*command, '--no-test-checks')['coverage']['python'], measured)
+
+    def test_review_b6_inconsistent_arcs(self):
+        self.write('src/quota.py', 'n=1\n'*5)
+        self.commit()
+        args = self.python_report()
+        report = json.loads((self.repo/'report.json').read_text())
+        file = report['files']['quota.py']
+        file['executed_branches'] = [[3, 4], [3, -1]]
+        file['missing_branches'] = []
+        file['summary'].update(covered_branches=2, missing_branches=0)
+        self.write('report.json', json.dumps(report))
+        result = self.data('--snapshot', *args, status=1)['coverage']['python']
+        self.assertEqual(result['branch']['status'], 'unknown')
+        self.assertEqual(result['line']['status'], 'met')
+
+    def test_review_b6_exclusions(self):
+        self.write('src/quota.py', 'n=1\n'*5)
+        self.commit()
+        args = self.python_report()
+        report = json.loads((self.repo/'report.json').read_text())
+        report['files']['quota.py']['summary']['excluded_lines'] = 1
+        self.write('report.json', json.dumps(report))
+        result = self.data('--snapshot', *args, status=1)['coverage']['python']
+        self.assertEqual(result['line']['status'], 'unknown')
+
+    def test_review_b6_java_inconsistent(self):
+        self.write('src/A.java', 'class A {}\n')
+        self.commit()
+        self.write('a.xml', '<report><package name=""><sourcefile name="A.java">'
+                   '<line nr="1" mi="1" cb="2"/><counter type="LINE" missed="1" covered="0"/>'
+                   '<counter type="BRANCH" missed="0" covered="2"/></sourcefile></package></report>')
+        result = self.data('--snapshot', '--jacoco', 'a.xml', '--java-root', 'src',
+                           '--path', 'src', '--confirm-coverage', status=1)['coverage']['java']
+        self.assertEqual(result['branch']['status'], 'unknown')
+        self.assertEqual(result['line']['covered'], 0)
+
+    def test_review_b6_test_cpd(self):
+        for name in ('A', 'B'):
+            self.write('tests/' + name + '.java', 'class ' + name + ' {}\n')
+        self.commit()
+        args = ['--snapshot', '--test-path', 'tests', '--duplicates']
+        rid = self.decide(self.data(*args), *args)
+        self.write('tests/B.java', '// unique fixture\nclass B {}\n')
+        self.commit()
+        self.assertFalse(self.data('--snapshot', '--test-path', 'tests')['closable'])
+        result = self.data(*args)
+        self.assertEqual(result['closable'], [rid])
+        self.cli('decision', 'resolve', rid, *args, '--result', result['result'], '--write')
+        self.assertFalse(self.data(*args)['closable'])
+
+    def test_review_b6_partition_change(self):
+        self.write('src/A.java', 'class A {}\n')
+        self.write('tests/B.java', 'class B {}\n')
+        self.commit()
+        args = ['--snapshot', '--duplicates']
+        rid = self.decide(self.data(*args), *args)
+        split = self.data(*args, '--path', '.', '--test-path', 'tests')
+        self.assertEqual(split['duplicate_groups'], 0)
+        self.assertNotIn(rid, split['closable'])
+
+    def test_review_b6_generated_restrictions(self):
+        self.cli('project', '--path', 'src', '--test-path', 'tests', '--auto', 'on', '--write')
+        self.write('src/a.py', function('f', 16))
+        self.write('tests/test_a.py', 'assert (1, 2)\n')
+        result = self.data('--worktree', '--after-edit', 'auto', '--path', 'src/a.py')
+        self.assertEqual(result['paths'], ['src/a.py'])
+        self.assertEqual([r['rule'] for r in result['items']], ['CC'])
+        self.cli('--worktree', '--test-path', 'tests', status=2)

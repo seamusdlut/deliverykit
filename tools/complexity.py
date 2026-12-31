@@ -13,7 +13,7 @@ import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_scope import commit, digest, git, require
-from complexity_scope import collect, validate, select_paths
+from complexity_scope import collect, validate, select_paths, excluded
 import complexity_decisions as decisions
 import complexity_coverage as coverage
 import complexity_tests as checks
@@ -220,9 +220,10 @@ def report(args, start=None):
     versions.update(test_versions)
     groups.extend(test_groups)
     if args.reports:
-        moved, uncertain = checks.moves({p: pair for p, pair in production.items()
-                                        if p not in tests})
-        meta['coverage'] = coverage.coverage(args, production, set(moved.values()), uncertain,
+        # Classify before pairing moves, even when test diagnostics are disabled.
+        sources = {p: pair for p, pair in production.items() if not excluded(p, args.test_exclusions)}
+        moved, uncertain = checks.moves(sources)
+        meta['coverage'] = coverage.coverage(args, sources, set(moved.values()), uncertain,
                                              source_gaps, extra_items)
         meta['coverage_limits'] = args.coverage_limits
         meta['coverage_exclusions'] = args.test_exclusions

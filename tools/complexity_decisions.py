@@ -87,7 +87,10 @@ def rule_key(data, rule, path):
     tool = 'lizard' if rule in LIMITS else 'pmd' if rule in PMD or rule in TEST_PMD or rule == 'CPD' else 'ruff'
     version = data['python_version' if python else 'java_version']
     parameter = data['thresholds'].get(rule, 100 if rule == 'CPD' else None)
-    if rule in TEST_PMD or rule in TEST_RUFF:
+    if rule == 'CPD' and data.get('test_checks', {}).get('paths'):
+        # Changing partitions can remove cross-group duplicates without editing code.
+        parameter = [parameter, sorted(set(data['test_checks']['paths']))]
+    elif rule in TEST_PMD or rule in TEST_RUFF:
         parameter = 'test'
     elif tool in data['profiles'] and rule != 'CPD':
         parameter = data['profiles'][tool]
@@ -137,8 +140,10 @@ def closable(data, records, measurements):
     result = []
     for rid, record in records.items():
         path, rule = record['path'], record['rule']
-        if rule not in TEST_PMD and rule not in TEST_RUFF and measurements.get((path, 1), {}).get('test_only'):
-            continue
+        test_only = measurements.get((path, 1), {}).get('test_only')
+        if test_only and rule not in TEST_PMD and rule not in TEST_RUFF:
+            if rule != 'CPD' or data['duplicate_groups'] is None:
+                continue
         if (rule in TEST_PMD or rule in TEST_RUFF) and not any(
                 Path(path).is_relative_to(p) for p in data.get('test_checks', {}).get('paths', [])):
             continue

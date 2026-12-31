@@ -8,7 +8,7 @@ import re
 from xml.etree import ElementTree as XML
 
 from complexity_result import changed, finding
-from complexity_scope import working_file, excluded
+from complexity_scope import working_file
 from review_scope import lines, require, unique
 
 MAX_BYTES = 32 * 1024 * 1024
@@ -35,6 +35,8 @@ def python_rows(file, size, branches):
     omitted = line_set(file['excluded_lines'], size)
     hit = line_set(file['executed_lines'], size) - omitted
     missed = line_set(file['missing_lines'], size) - omitted
+    if 'excluded_lines' in summary:
+        require(count(summary['excluded_lines']) == len(omitted), '排除行计数不一致')
     require(not hit & missed and count(summary['covered_lines']) == len(hit)
             and count(summary['num_statements']) == len(hit | missed)
             and count(summary['missing_lines']) == len(missed), '行计数不一致')
@@ -52,6 +54,7 @@ def python_rows(file, size, branches):
                 arcs.add((start, target))
             outgoing.append(arcs)
         covered, missing = outgoing
+        require(all(start in hit for start, _ in covered), '已命中分支的起点未执行')
         require(not covered & missing and len(covered) == count(summary['covered_branches'])
                 and len(covered | missing) == count(summary['num_branches'])
                 and len(missing) == count(summary['missing_branches']), '分支计数不一致')
@@ -80,7 +83,8 @@ def java_rows(file, size, branches):
     hits = sum(v[0] for v in rows.values())
     require('LINE' in counters and counters['LINE'] == (hits, len(rows) - hits), '缺少行明细')
     branch = sum(v[1] for v in rows.values()), sum(v[2] - v[1] for v in rows.values())
-    return rows, counters.get('BRANCH', (0, 0)) == branch
+    starts_valid = all(hit or not taken for hit, taken, _ in rows.values())
+    return rows, starts_valid and counters.get('BRANCH', (0, 0)) == branch
 
 
 def entries(raw, java):
@@ -167,7 +171,7 @@ def coverage(args, pairs, moved, uncertain, gaps, items):
         java = key == 'jacoco'
         suffix, lang = ('.java', 'java') if java else ('.py', 'python')
         eligible = {p: pair for p, pair in pairs.items() if p.endswith(suffix) and pair[1] is not None
-                    and p not in moved and not excluded(p, args.test_exclusions)}
+                    and p not in moved}
         intervals = {}
         if not args.snapshot:
             intervals = {p: changed(pair)[1] for p, pair in eligible.items()}

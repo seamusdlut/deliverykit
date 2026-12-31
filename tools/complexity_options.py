@@ -106,6 +106,10 @@ def resolve(args, repo, once, prefs):
         args.profiles = {}
         args.ruff_toml = None
     for key in ('test_paths', 'test_configs'):
+        # In edit mode test directories classify already restricted written files.
+        # They never extend the read scope. Config files do, so validate those below.
+        if args.after_edit and key == 'test_paths':
+            continue
         values = getattr(args, key)
         if values:
             if args.restrictions:

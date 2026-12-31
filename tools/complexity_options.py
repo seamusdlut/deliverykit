@@ -65,7 +65,16 @@ def update(args, data):
             data.pop(key, None)
             changes.pop(key)
     validate(changes)
+    if 'test_config' in changes:
+        config_paths(changes['test_config'], True)
     data.update(changes)
+
+
+def config_paths(values, worktree):
+    configs = select_paths(values, worktree)
+    require(all(not p.endswith(('.py', '.java')) and (not worktree or not Path(p).is_dir())
+                for p in configs), '请指定配置文件，不能是目录或源码')
+    return configs
 
 
 def binding_conflicts(data, allowed, exclusions):

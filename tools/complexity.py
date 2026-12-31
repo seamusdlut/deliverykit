@@ -209,34 +209,37 @@ def report(args, start=None):
         args = argparse.Namespace(**vars(args))
         args.ignore_decisions = True
     production, tests, configs = checks.split(args, meta, pairs)
-    extra_items, test_groups, test_versions = [], [], {}
-    if args.test_paths or args.test_configs:
-        extra_items, test_groups, test_versions, meta['test_checks'] = checks.inspect_changes(
-            args, production, tests, configs, gaps)
-    source_gaps = initial_gaps.copy()
-    if start is not None:
-        source_gaps.update(gaps)
-    records, groups, versions = scan(args, production, gaps)
-    versions.update(test_versions)
-    groups.extend(test_groups)
+    source_gaps = gaps.copy()
+    extra_items = []
     if args.reports:
         # Classify before pairing moves, even when test diagnostics are disabled.
         sources = {p: pair for p, pair in production.items() if not excluded(p, args.test_exclusions)}
         meta['coverage'] = coverage.coverage(args, sources, source_gaps, extra_items)
         meta['coverage_limits'] = args.coverage_limits
         meta['coverage_exclusions'] = args.test_exclusions
+    test_groups, test_versions = [], {}
+    if args.test_paths or args.test_configs:
+        test_items, test_groups, test_versions, meta['test_checks'] = checks.inspect_changes(
+            args, production, tests, configs, gaps)
+        extra_items.extend(test_items)
+    records, groups, versions = scan(args, production, gaps)
+    versions.update(test_versions)
+    groups.extend(test_groups)
+    if args.reports:
         coverage.prioritize(extra_items, records, args.max_cc)
     if pairs:
         empty = None
     elif args.test_only and empty.startswith('没有适用'):
         empty = '所选测试或配置无适用变化'
+    candidate_changed = False
     if args.worktree:
         check_rules(args.profiles, work)
         _, second, actual, _ = collect(work, written)
         if candidate != actual or second != initial_gaps or commit('HEAD') != meta['head']:
             gaps.add(('', '工作区读取期间变化，需重新扫描'))
-            coverage.invalidate(meta, extra_items)
+            candidate_changed = True
         gaps.update(second)
+    coverage.recheck(meta, extra_items, gaps, candidate_changed)
     return build_report(args, meta, production, gaps, candidate, empty, records, groups, versions,
                         extra_items, pairs, source_gaps)
 
@@ -428,7 +431,9 @@ def header_lines(args, data):
         f'CC 阈值 {short(args.max_cc, 32)}',
     ]
     header.extend(project_header(data))
-    header.extend(coverage.headers(data))
+    header.extend(coverage.headers(data, short))
+    if data.get('coverage_exclusions'):
+        header.append('覆盖率排除测试 ' + short(','.join(data['coverage_exclusions']), 70))
     if 'test_checks' in data:
         info = data['test_checks']
         header.append(f"测试 {info['files']} 文件 · 静态命中 {info['diagnostics']} · 变化提示 {info['changes']} · 移动 {len(info['moves'])}")

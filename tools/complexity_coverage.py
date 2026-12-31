@@ -67,24 +67,47 @@ def python_rows(file, size, branches):
         return rows, False
 
 
-def java_rows(file, size, branches):
+def java_counters(file, branch):
     counters = {}
     for node in file.findall('counter'):
         key = node.attrib['type']
+        if (key == 'BRANCH') != branch:
+            continue
         require(key not in counters, '重复计数')
         counters[key] = (number(node.attrib['covered']), number(node.attrib['missed']))
+    return counters
+
+
+def java_rows(file, size, branches):
+    counters = java_counters(file, False)
     rows = {}
-    for node in file.findall('line'):
+    covered = missed = 0
+    nodes = file.findall('line')
+    for node in nodes:
         n = number(node.attrib['nr'])
         require(0 < n <= size and n not in rows, '重复或越界行号')
-        ci, mi, cb, mb = [number(node.get(key, '0')) for key in ('ci', 'mi', 'cb', 'mb')]
+        ci, mi = number(node.get('ci', '0')), number(node.get('mi', '0'))
         require(ci + mi > 0, '缺少行指令明细')
-        rows[n] = (int(ci > 0), cb, cb + mb)
+        covered += ci
+        missed += mi
+        rows[n] = (int(ci > 0), 0, 0)
     hits = sum(v[0] for v in rows.values())
-    require('LINE' in counters and counters['LINE'] == (hits, len(rows) - hits), '缺少行明细')
-    branch = sum(v[1] for v in rows.values()), sum(v[2] - v[1] for v in rows.values())
-    starts_valid = all(hit or not taken for hit, taken, _ in rows.values())
-    return rows, starts_valid and counters.get('BRANCH', (0, 0)) == branch
+    require(counters.get('LINE') == (hits, len(rows) - hits), '缺少行明细')
+    if 'INSTRUCTION' in counters:
+        require(counters['INSTRUCTION'] == (covered, missed), '指令计数不一致')
+    try:
+        expected = java_counters(file, True).get('BRANCH', (0, 0))
+        taken = untaken = 0
+        for n, node in zip(rows, nodes):
+            cb, mb = number(node.get('cb', '0')), number(node.get('mb', '0'))
+            hit = rows[n][0]
+            require(hit or not cb, '已命中分支的起点未执行')
+            taken += cb
+            untaken += mb
+            rows[n] = (hit, cb, cb + mb)
+        return rows, expected == (taken, untaken)
+    except INVALID:
+        return rows, False
 
 
 class GroupedReport(ValueError):
@@ -204,9 +227,6 @@ def coverage(args, pairs, gaps, items):
                 info['sha256'] = hashlib.sha256(raw).hexdigest()
                 measured = dict(measure(raw, java, root, selected, local))
                 del raw
-                if hashlib.sha256(read_report(name)).hexdigest() != info['sha256']:
-                    measured.clear()
-                    local.add((name, '报告读取期间变化'))
             except GroupedReport:
                 local.add((name, 'JaCoCo 分组报告无法核实源根，请指定单模块 XML'))
             except INVALID + (OSError,):
@@ -233,12 +253,12 @@ def summary(key, value):
     return f"{key}{hit}/{size} {100 * hit / size:.1f}%（下限{value['threshold']}%）" + ('偏低' if state == 'below' else '')
 
 
-def headers(data):
+def headers(data, short):
     for lang, info in data.get('coverage', {}).items():
         mode = '存量' if info['mode'] == 'snapshot' else '增量'
         source = '人工确认' if info['confirmed'] else '未确认'
         outside = f" 源根外{info['outside_root']}" if info['outside_root'] else ''
-        yield (f"{lang} {mode}覆盖率 {source} 匹配{info['matched']}/{info['files']}{outside} "
+        yield (f"{lang} {mode}覆盖率 源根 {short(info['root'], 60)} {source} 匹配{info['matched']}/{info['files']}{outside} "
                + summary('行', info['line']) + ' ' + summary('分支', info['branch']))
 
 
@@ -253,9 +273,23 @@ def prioritize(items, records, limit):
             item['reason'] += '，CC ' + str(matches[0]['CC'])
 
 
-def invalidate(meta, items):
-    items[:] = [i for i in items if i['rule'] != 'COVERAGE']
-    for info in meta.get('coverage', {}).values():
-        info['reasons'].append('候选变化')
+def recheck(meta, items, gaps, candidate_changed):
+    for lang, info in meta.get('coverage', {}).items():
+        if candidate_changed:
+            reason = '候选变化'
+        elif info['sha256'] is not None:
+            try:
+                if hashlib.sha256(read_report(info['path'])).hexdigest() == info['sha256']:
+                    continue
+            except (OSError, ValueError):
+                pass
+            reason = '报告在扫描期间变化或不可读，请重新核实'
+            gaps.add((info['path'], reason))
+        else:
+            continue
+        suffix = '.java' if lang == 'java' else '.py'
+        items[:] = [i for i in items if i['rule'] != 'COVERAGE' or not i['path'].endswith(suffix)]
+        info.update(confirmed=False, matched=0)
+        info['reasons'].append(reason)
         for key in ('line', 'branch'):
             info[key].update(covered=None, total=None, status='unknown')

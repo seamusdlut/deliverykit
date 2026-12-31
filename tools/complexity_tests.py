@@ -1,12 +1,12 @@
 """Test diagnostics and narrowly scoped change signals, independent of coverage."""
 
 from copy import copy
-from pathlib import Path
 import re
 
 from complexity_result import comparison_context, compare_diagnostics, finding, mark_possible_moves
 from complexity_scan import scan, TEST_PMD, TEST_RUFF
-from complexity_scope import excluded, moves, select_paths, tree
+from complexity_options import config_paths
+from complexity_scope import excluded, moves, tree
 from review_scope import lines, ranges, require
 
 REMOVED = re.compile(rb'@(?:Parameterized)?Test\b|\bdef\s+test_|\b(?:assert\w*|verify)\b')
@@ -20,12 +20,10 @@ def extend_scope(args, meta):
         return
     meta['production_paths'] = list(meta['paths']) if not args.test_only else []
     if args.test_configs:
-        configs = select_paths(args.test_configs, args.worktree)
+        configs = config_paths(args.test_configs, args.worktree)
         for ref in (meta['head'], meta['base']):
             if ref:
                 require(tree(ref, configs).keys() <= set(configs), '请指定具体配置文件')
-        require(all(not p.endswith(('.py', '.java')) and (not args.worktree or not Path(p).is_dir())
-                    for p in configs), '请指定配置文件，不能是目录或源码')
         meta['config_files'] = configs
     if meta['paths']:
         meta['paths'] = sorted(set(meta['paths'] + args.test_configs + ([] if args.after_edit else args.test_paths)))

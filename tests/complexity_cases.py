@@ -1282,3 +1282,55 @@ for operation in (capture, report):
         self.cli('project', '--path', 'src', '--path', 'tests', '--write')
         self.assertNotIn('冲突', self.cli('--settings'))
         self.cli('--worktree')
+
+    def test_b6_reaudit_java_counters(self):
+        self.write('src/A.java', 'class A {}\n')
+        self.commit()
+        args = ['--snapshot', '--path', 'src', '--jacoco', 'a.xml', '--java-root', 'src', '--confirm-coverage']
+        xml = ('<report><package name=""><sourcefile name="A.java"><line nr="1" ci="1" cb="2"/>'
+               '<counter type="LINE" covered="1" missed="0"/>'
+               '<counter type="INSTRUCTION" covered="1" missed="0"/>'
+               '<counter type="BRANCH" covered="2" missed="0"/></sourcefile></package></report>')
+        self.write('a.xml', xml)
+        self.assertEqual(self.data(*args)['coverage']['java']['branch']['status'], 'met')
+        for key, replacement, expected in [('ci="1"', 'ci="2"', 'unknown'),
+                                            ('cb="2"', 'cb="?"', 'met'),
+                                            ('covered="2"', 'covered="-1"', 'met')]:
+            with self.subTest(key=key):
+                self.write('a.xml', xml.replace(key, replacement))
+                result = self.data(*args, status=1)['coverage']['java']
+                self.assertEqual(result['line']['status'], expected)
+                self.assertEqual(result['branch']['status'], 'unknown')
+
+    def test_b6_reaudit_report_drift(self):
+        self.write('src/quota.py', 'n=1\n'*5)
+        self.write('src/A.java', 'class A {}\n')
+        self.commit()
+        args = self.python_report()
+        self.write('a.xml', '<report><package name=""><sourcefile name="A.java"><line nr="1" mi="1"/>'
+                   '<counter type="LINE" covered="0" missed="1"/></sourcefile></package></report>')
+        self.tool.write_text(self.tool.read_text().replace('args=sys.argv[1:]', """
+report = Path(__file__).parent/'repo'/'report.json'
+report.write_bytes(report.read_bytes() + b' ')
+args=sys.argv[1:]"""))
+        data = self.data('--snapshot', *args, '--jacoco', 'a.xml', '--java-root', 'src', status=1)
+        result = data['coverage']['python']
+        self.assertEqual(result['line']['status'], 'unknown')
+        self.assertFalse(result['confirmed'])
+        self.assertIn('变化', ''.join(result['reasons']))
+        self.assertEqual(data['coverage']['java']['line']['status'], 'below')
+        self.assertEqual([i['path'] for i in data['items'] if i['rule'] == 'COVERAGE'], ['src/A.java'])
+
+    def test_b6_reaudit_saved_paths(self):
+        self.write('src/quota.py', 'n=1\n'*5)
+        self.commit()
+        self.cli('project', *self.python_report()[2:-1], '--test-path', 'tests', '--write')
+        profile = Path(self.cli('project').strip())
+        before = profile.read_bytes()
+        for name in ('src', 'src/quota.py', 'A.java'):
+            with self.subTest(name=name):
+                self.cli('project', '--test-config', name, '--write', status=2)
+                self.assertEqual(profile.read_bytes(), before)
+        summary = self.cli('--snapshot', '--no-test-checks', '--confirm-coverage')
+        self.assertIn('源根 src', summary)
+        self.assertIn('排除测试 tests', summary)

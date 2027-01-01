@@ -103,14 +103,19 @@ def review_command(command):
         return dict(action=match[2],compound=True)
 
 
-def command_step(command, *, wrapped=False):
-    """Parse a single invocation. Never evaluate expansions, pipelines or log text."""
+def command_text(command):
     if isinstance(command,list) and all(isinstance(arg,str) for arg in command):
         if len(command)==3 and command[1] in ('-lc','-c') and command[0].split('/')[-1] in ('bash','zsh','sh'):
             command = command[2]
         elif all('\n' not in arg for arg in command):
             command = shlex.join(command)
-    if not isinstance(command,str):
+    return command if isinstance(command,str) else None
+
+
+def command_step(command, *, wrapped=False):
+    """Parse a single invocation. Never evaluate expansions, pipelines or log text."""
+    command = command_text(command)
+    if not command:
         return
     if '\n' in command and len(command)<=2_000_000:
         return review_command(command) or list(skill_events.scripted_requests(command))

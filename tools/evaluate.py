@@ -158,6 +158,41 @@ def compare(before, after):
     return result
 
 
+def review_rounds(data):
+    """Count independently adjudicated roots, never infer validity from repetition."""
+    rounds = data['rounds']
+    u.require(isinstance(rounds,list) and rounds,'expected review rounds')
+    seen = {}
+    first_mention = {}
+    report = []
+    for number,items in enumerate(rounds,1):
+        u.require(isinstance(items,list),'expected findings')
+        stats = Counter(new=0,duplicates=0,excluded=0,regressions=0,high_missed=0,unknown=0)
+        for item in items:
+            root,origin,high = item['root'],item['origin'],item['high']
+            u.require(text(root) and root==root.strip() and type(high) is bool,'bad finding')
+            u.require(origin in ('baseline','fix','excluded','unknown'),'bad origin')
+            stats['duplicates'] += int(root in first_mention)
+            first = first_mention.setdefault(root,number)
+            u.require(first>1 or origin!='fix','fix predates first review')
+            if origin=='unknown' or not text(item.get('evidence')):
+                stats['unknown'] += 1
+                continue
+            if origin=='excluded':
+                stats['excluded'] += 1
+            if root in seen:
+                u.require(seen[root]==(origin,high),'conflicting adjudication')
+                continue
+            seen[root] = (origin,high)
+            if origin!='excluded':
+                stats['new'] += 1
+                stats['regressions'] += int(origin=='fix')
+                stats['high_missed'] += int(first>1 and origin=='baseline' and high)
+        report.append(dict(stats))
+    return dict(status='unverified' if any(r['unknown'] for r in report) else 'counted',
+                rounds=report)
+
+
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     sub = parser.add_subparsers(dest='action',required=True)
@@ -169,6 +204,7 @@ def main():
             cmd.add_argument('--snapshot',help='verified snapshot of the arm being graded')
     for name in ('prompt','rubric'):
         sub.add_parser(name).add_argument('case')
+    sub.add_parser('review-rounds')
     sub.add_parser('score')
     sub.add_parser('compare')
     args = parser.parse_args()
@@ -186,7 +222,12 @@ def main():
             result['snapshot'] = checked_snapshot(args.snapshot)
     else:
         data = json.load(sys.stdin,object_pairs_hook=u.unique)
-        result = measure(data) if args.action=='score' else compare(data['before'],data['after'])
+        if args.action=='review-rounds':
+            result = review_rounds(data)
+        elif args.action=='score':
+            result = measure(data)
+        else:
+            result = compare(data['before'],data['after'])
     print(json.dumps(result,ensure_ascii=False,allow_nan=False))
     return int(result.get('status') in ('blocked','unverified'))
 
@@ -195,5 +236,5 @@ if __name__=='__main__':
     try:
         sys.exit(main())
     except (KeyError,TypeError,ValueError,OSError,AttributeError,IndexError) as error:
-        print('Invalid evaluation:',error,file=sys.stderr)
+        print('Invalid evaluation:',type(error).__name__,file=sys.stderr)
         sys.exit(2)

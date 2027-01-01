@@ -3,6 +3,10 @@ import re
 from urllib.parse import unquote, urlsplit
 
 
+def is_subagent(source):
+    return source == 'subagent' or (isinstance(source,dict) and 'subagent' in source)
+
+
 def completed_item(event):
     body = event.get('payload',{})
     if event.get('type')=='event_msg' and body.get('type')=='item_completed':
@@ -52,14 +56,22 @@ def item_rows(item, finished):
     ident = ('item',item['id'])
     status = item.get('status')
     if item.get('type') in ('CommandExecution','command_execution'):
-        rows = [('call',ident,'shell_calls','shell',dict(command=item.get('command')))]
+        args = {key:item[key] for key in ('command','cwd') if key in item}
+        rows = [('call',ident,'shell_calls','shell',args)]
         if finished:
             code = item.get('exit_code')
             success = code==0 if type(code) is int else None
             rows.append(('result',ident,False if status=='failed' else success,item.get('aggregated_output')))
         return rows
     if item.get('type') in ('FileChange','file_change'):
-        rows = [('call',ident,'write_attempts')]
+        changes = item.get('changes')
+        if isinstance(changes,dict):
+            targets = tuple(changes)
+        elif isinstance(changes,list):
+            targets = tuple(change.get('path') for change in changes if isinstance(change,dict))
+        else:
+            targets = ()
+        rows = [('call',ident,'write_attempts',targets)]
         if finished:
             rows.append(('result',ident,{'completed':True,'failed':False}.get(status),None))
         return rows

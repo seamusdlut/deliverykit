@@ -14,6 +14,10 @@
 
 [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode) 和 [Qoder CLI](https://docs.qoder.com/cli/run-in-scripts) 都有流式输出。以下适配仍属实验性。Qoder CLI 原生主日志已用一份获准的 1.2.2-hotfix.2 样本核对，回归测试仅使用合成数据。
 
+两个入口可从普通文件或 `.jsonl.zst` 读取。压缩输入通过本机 zstd 流式解码，不另存解压文件。缺解码器、解码失败或归属冲突时排除整份。跨会话统计把拒收原因汇总到 `rejection_reasons`，路径缺失无法证明历史归属。默认只接受当前工程。额外传入的 `--worktree` 必须仍已登记、存在且与当前工程共用 Git 仓库。其他嵌套仓库仍拒收。
+
+`signals.py --discover` 只在用户明确授权后使用。Codex 只读查询 `~/.codex/state_5.sqlite` 的 threads，按项目目录和窗口筛选，排除已标记的子会话，在 sessions 和 archived_sessions 下定位索引记录及对应压缩文件。Qoder 仅检查 `~/.qoder/projects` 对应工程目录的顶层主日志，按修改时间排除早于窗口的候选。两者均重新核实日志归属和事件时间。索引、文件修改时间或宿主布局变化可能导致漏选，空结果不能证明没有会话。不会扫描其他目录或回退到全局历史。发现模式仅供统计，分析短句仍需另行授权并提供明确的文件列表。
+
 - Codex 使用 session_meta 头，CLI 也可使用采集时可信包装的 deliverykit.capture 头。后者 payload 有 id、绝对 cwd，可显式标 host 为 codex。裸 CLI 数据缺项目归属则拒绝。
 - Qoder IDE 按[官方 Transcript 说明](https://docs.qoder.com/extensions/hooks)识别 session_meta、sessionId、data.meta_type=session_info。使用已确认的 transcript_path，不从目录名推断项目。头部无 cwd 时须有可核实的首条事件，每条记录都要求同一 sessionId 和项目内 cwd。缺少必要字段、身份冲突或混合会话时整份拒绝。无需安装 Hook。
 - Qoder CLI 流式记录接受含 session_id 与绝对 cwd 的 system/init，或可信封装且 payload.host 为 qoder 的 capture。只映射结构匹配的 user、assistant 工具调用、结果与结束状态。其他版本格式不猜测。

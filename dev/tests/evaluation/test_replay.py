@@ -11,8 +11,8 @@ class EvaluationReplayTests(KitCase):
         from scripts import package
         cmd=ROOT/'tools/evaluate.py'
         rules,_=ev.suite('all')
-        self.assertEqual(len(rules),23)
-        self.assertEqual(len(ev.suite('design')[0]),8)
+        self.assertEqual(len(rules),25)
+        self.assertEqual(len(ev.suite('design')[0]),10)
         self.assertEqual(len(ev.suite('cr')[0]),15)
         self.assertIn(f"准备 {len(ev.suite('cr')[0])} 个 CR 案例",(ROOT/'README.md').read_text())
         for bad in ('','abc','z'*64):
@@ -34,6 +34,37 @@ class EvaluationReplayTests(KitCase):
         for suffix in ('cr','design','compare'):
             for path in ('SKILL.md','rules.md'):
                 self.assertIn('eval '+suffix,(SIG.parent/path).read_text())
+
+    def test_review_round_evidence(self):
+        import evaluate as ev
+        def finding(root,origin,high=False):
+            return dict(root=root,origin=origin,high=high,evidence='private')
+        first = finding('a','baseline')
+        late = finding('b','baseline',True)
+        fix = finding('c','fix')
+        out = finding('d','excluded')
+        data = dict(rounds=[[first],[first,late,fix,out,out],[fix,late]])
+        report = ev.review_rounds(data)
+        self.assertEqual(report['rounds'][1],dict(new=2,duplicates=2,excluded=2,
+                                                  regressions=1,high_missed=1,unknown=0))
+        self.assertEqual(report['rounds'][2]['duplicates'],2)
+        self.assertEqual(report['rounds'][2]['high_missed'],0)
+        self.assertNotIn('private',str(report))
+        proc = subprocess.run([sys.executable,'-IB',str(ROOT/'tools/evaluate.py'),'review-rounds'],
+                              input=json.dumps(data),text=True,capture_output=True)
+        self.assertEqual(proc.returncode,0)
+        self.assertEqual(json.loads(proc.stdout),report)
+        self.assertEqual(ev.review_rounds(dict(rounds=[[dict(first,evidence=None)]]))['status'],'unverified')
+        for pending in (dict(late,evidence=None),dict(late,origin='unknown')):
+            later = ev.review_rounds(dict(rounds=[[pending],[late]]))
+            self.assertEqual(later['rounds'][1]['high_missed'],0)
+            self.assertEqual(later['rounds'][1]['new'],1)
+            self.assertEqual(later['rounds'][1]['duplicates'],1)
+            repeated = ev.review_rounds(dict(rounds=[[pending,pending]]))['rounds'][0]
+            self.assertEqual((repeated['unknown'],repeated['duplicates']),(2,1))
+        for rounds in [[],[[fix]],[[dict(fix,origin='unknown')],[fix]],[[dict(fix,evidence=None)]],[[first],[dict(first,high=True)]],[[dict(first,high=1)]]]:
+            with self.assertRaises(ValueError):
+                ev.review_rounds(dict(rounds=rounds))
 
     def test_67_evaluation_evidence(self):
         import evaluate as ev
@@ -117,6 +148,6 @@ class EvaluationReplayTests(KitCase):
         self.assertEqual(result['costs']['tokens']['median_delta'],-10)
         groups=result['costs_by_suite']
         self.assertEqual(groups['design']['tokens']['median_delta'],100)
-        self.assertEqual(groups['design']['tokens']['pairs'],16)
+        self.assertEqual(groups['design']['tokens']['pairs'],20)
         self.assertEqual(groups['cr']['tokens'],dict(pairs=30,median_delta=-10,increased=[]))
         self.assertIsNone(groups['cr']['calls']['median_delta'])

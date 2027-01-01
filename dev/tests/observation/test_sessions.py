@@ -52,7 +52,8 @@ class ObservationSessionsTests(KitCase):
         self.assertFalse(stats()['signals']['摘要优先']['repeated'])
         self.log(message(1),sid='b')
         self.assertTrue(stats()['signals']['摘要优先']['repeated'])
-        self.assertEqual(len(events.SIGNALS),9)
+        self.assertTrue({'摘要优先','需要详解','方案前置','业务建模','独立核实',
+                         '给出推荐','范围含混','验收依据','明确纠正'} <= events.SIGNALS.keys())
 
     def test_10_events(self):
         cli_log = (ROOT/'dev/tests/fixtures/codex/cli.jsonl').read_text().splitlines()

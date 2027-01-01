@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 import re
 import environment as env
-from . import workflow
+from . import sources, workflow
+from .activity import Activity
 from .adapters import codex, qoder
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -18,20 +19,41 @@ SIGNALS = {
     '方案前置': '先出方案|先做方案|先设计|先不改',
     '业务建模': '领域模型|领域建模|业务建模|统一术语',
     '独立核实': '独立核实|独立复核|独立审核|再核实',
-    '给出推荐': '给出建议|你推荐|给出推荐|专业建议',
+    '给出推荐': r'给出(?:你的?)?(?:专业的?)?(?:建议|推荐)|你推荐|你有(?:什么)?专业的?建议|专业的?建议(?:是什么|呢|[?？])',
+    '暂缓决定': r'暂缓|暂不(?:做|处理|修复|实施)|后续再(?:讨论|处理)|先不处理',
+    '核实后执行': r'(?:核实|确认|检查).{0,24}(?:再|则|后|按|有问题就).{0,12}(?:修复|处理|修改|优化)',
+    '再次审核': r'(?:重新|再).{0,10}审核|复审|重新审查|(?i:\bre cr\b)',
+    '结果未生效': r'(?:还是|仍然|依然).{0,12}(?:失败|报错|不生效|没生效|不行)|没有生效',
     '范围含混': '范围不清|说不清|不确定范围',
     '验收依据': '验收标准|验收依据|如何验收|怎么验收',
     '明确纠正': '你误解了|我的意思是|理解错了|不对，',
 }
 
 
+ADOPT = re.compile(r'按(?:照)?(?:你的?)?(?:专业)?建议(?:进行)?(?:处理|优化|修复|修改|更新|实施|执行|来)')
+
+
+def intent_labels(text):
+    labels = {label for label,pattern in SIGNALS.items() if re.search(pattern,text)}
+    for match in ADOPT.finditer(text):
+        prefix = text[:match.start()].rstrip()
+        if prefix.endswith(('不','别','不要','不用','无需','能否','是否','要不要')):
+            continue
+        if re.match(r'\s*(?:吗|么|[?？])',text[match.end():]):
+            continue
+        partial = prefix.endswith(('其余','其它','其他','剩下的','其他的','其它的','其余的'))
+        labels.add('部分采纳' if partial else '采纳建议')
+    return labels
+
+
 def belongs(project, cwd):
     if not isinstance(cwd, str) or not Path(cwd).is_absolute():
         return False
     path = Path(cwd).resolve(strict=True)
-    if not path.is_dir() or not path.is_relative_to(project):
+    roots = project if isinstance(project,tuple) else (project,)
+    if not path.is_dir() or not any(path.is_relative_to(root) for root in roots):
         return False
-    while path != project:
+    while path not in roots:
         if (path / '.git').exists() or (path / '.git').is_symlink():
             return False
         path = path.parent
@@ -75,10 +97,8 @@ def window(days, now, anchor=None):
 
 def session(path, project, *, header_only=False, fingerprints=None):
     path = path.absolute()
-    if any(p.is_symlink() for p in (path, *path.parents)) or not path.is_file():
-        raise ValueError('unsupported file')
     records, gaps = [], 0
-    with path.open('rb') as stream:
+    with sources.open_log(path, header_only) as stream:
         header = stream.readline()
         first = json.loads(header)
         prefix = []
@@ -110,7 +130,11 @@ def session(path, project, *, header_only=False, fingerprints=None):
             raise ValueError('missing attribution')
         if host not in ('codex','qoder'):
             raise ValueError('unknown adapter')
-        if not belongs(project, meta['cwd']) or not isinstance(meta['id'], str) or not meta['id']:
+        if host == 'codex' and codex.is_subagent(meta.get('source')):
+            raise ValueError('not a main session')
+        if not isinstance(meta['id'], str) or not meta['id']:
+            raise ValueError('invalid identity')
+        if not belongs(project, meta['cwd']):
             raise ValueError('invalid attribution')
         if header_only:
             return host,meta['id']
@@ -215,8 +239,8 @@ def aggregate(records, gaps=0, *, indices=None, labels=None):
     counts = Counter()
     pending, completed, seen = {}, set(), set()
     end = 'unknown'
-    fingerprints, failed, targets = {}, set(), set()
-    activity = Counter()
+    evidence = Activity()
+    activity = evidence.counts
     first = last = None
     for index,event in (enumerate(records,1) if indices is None else zip(indices,records)):
         identity = event.get('event_id')
@@ -254,19 +278,10 @@ def aggregate(records, gaps=0, *, indices=None, labels=None):
                     activity['calls'] += 1
                     if len(row)==5:
                         flow.call(index,row[1],row[3],row[4])
-                    if len(row) == 5 and row[3] and row[4]:
-                        # Equality within this session only. Never export names, arguments or hashes.
-                        fingerprint = hashlib.sha256(json.dumps(row[3:],sort_keys=True).encode()).digest()
-                        fingerprints[row[1]] = fingerprint
-                        if fingerprint in failed:
-                            activity['retries_after_failure'] += 1
-                            failed.remove(fingerprint)
-                        if row[2] == 'write_attempts' and isinstance(row[4],dict):
-                            target = row[4].get('file_path')
-                            if isinstance(target,str) and target:
-                                if target in targets:
-                                    activity['repeat_write_targets'] += 1
-                                targets.add(target)
+                        if row[3] and row[4]:
+                            evidence.call(index,row[1],row[2],row[3],row[4])
+                if len(row)==4 and row[2]=='write_attempts' and row[3] and row[1] not in completed:
+                    evidence.record_targets(index,row[1],row[3])
             elif kind == 'result' and isinstance(row[1],(str,int,tuple)) and row[1]:
                 call, success, output = row[1:]
                 if call in completed:
@@ -279,9 +294,7 @@ def aggregate(records, gaps=0, *, indices=None, labels=None):
                     if success is None:
                         activity['unknown_results'] += 1
                 flow.result(index,call,success,output)
-                fingerprint = fingerprints.pop(call,None)
-                if fingerprint and success is False:
-                    failed.add(fingerprint)
+                evidence.result(call,key,success)
                 if not key:
                     gaps += 1
                 if key == 'write_attempts':
@@ -292,8 +305,10 @@ def aggregate(records, gaps=0, *, indices=None, labels=None):
     counts['write_unknown'] += sum(v == 'write_attempts' for v in pending.values())
     if first is not None and last > first:
         activity['event_span_seconds'] = (last-first).total_seconds()
-    return dict(activity=dict(activity), observed={k:v for k,v in counts.items() if v}, gaps=gaps, pending=len(pending),
-                end=end, workflow=flow.report(), scope='只计可识别事件，缺项不可判定')
+    workflow_report = flow.report()
+    return dict(activity=dict(activity), retries=evidence.report(), repeat_context=evidence.repeat_context(workflow_report),
+                observed={k:v for k,v in counts.items() if v}, gaps=gaps, pending=len(pending),
+                end=end, workflow=workflow_report, scope='只计可识别事件，缺项不可判定')
 
 
 def event_time(event):
@@ -321,9 +336,10 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
     labels = labels or workflow.Labels()
     if not 1 <= limit <= 100 or (focus is not None and (not focus or not semantic)):
         raise ValueError('invalid excerpt settings')
-    hits = {key:set() for key in SIGNALS}
+    hits = {key:set() for key in (*SIGNALS,'采纳建议','部分采纳')}
     accepted, messages = set(), set()
-    gaps = rejected = untimed = duplicate = 0
+    gaps = untimed = duplicate = 0
+    rejections = Counter()
     summaries, pools = [], []
     focused = None
     unclassified = {}
@@ -333,9 +349,12 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
     for number,path in enumerate(paths,1):
         try:
             sid = session(path,project,header_only=True)
+            # Discovered paths carry authorization by host. Explicit paths are autodetected.
+            if isinstance(paths,dict) and paths[path]!=sid[0]:
+                raise sources.SourceError('host_mismatch')
             groups.setdefault(sid,[]).append((number,path))
-        except errors:
-            rejected += 1
+        except errors as exc:
+            rejections[sources.rejection(exc)] += 1
     conflicts = 0
     for sid,files in groups.items():
         best = None
@@ -346,8 +365,8 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
                 actual, rows, missing = session(path,project,fingerprints=hashes)
                 if actual!=sid:
                     raise ValueError('changed session identity')
-            except errors:
-                rejected += 1
+            except errors as exc:
+                rejections[sources.rejection(exc)] += 1
                 continue
             if best is not None:
                 duplicate += 1
@@ -383,7 +402,8 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
         ref = f'S{number}'
         stats = aggregate((e for _,_,e in timed),indices=(i for i,_,_ in timed),labels=labels)
         summaries.append(dict(ref=ref,host=sid[0],events=len(timed),observed=stats['observed'],
-                              activity=stats['activity'],pending=stats['pending'],gaps=stats['gaps'],
+                              activity=stats['activity'],retries=stats['retries'],
+                              repeat_context=stats['repeat_context'],pending=stats['pending'],gaps=stats['gaps'],
                               end=stats['end'],workflow=stats['workflow']))
         pool = []
         for pos,(index,dt,event) in enumerate(timed):
@@ -399,11 +419,9 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
             if key in messages:
                 continue
             messages.add(key)
-            matched = False
-            for label, pattern in SIGNALS.items():
-                if re.search(pattern, text):
-                    matched = True
-                    hits[label].add((sid, dt.date()))
+            matched = intent_labels(text)
+            for label in matched:
+                hits[label].add((sid, dt.date()))
             if not semantic or SENSITIVE.search(text) or not text.isprintable():
                 continue
             evidence = dict(ref=f'{ref}:E{index}',day=dt.date().isoformat(),host=sid[0],
@@ -425,7 +443,8 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
         if pairs:
             result[label] = dict(sessions=sessions, days=days, repeated=sessions>=2 and days>=2)
     report = dict(start=start.isoformat(), end=now.isoformat(), sessions=len(accepted),
-                  eligible=len(messages), rejected=rejected, duplicate=duplicate, conflicts=conflicts, gaps=gaps,
+                  eligible=len(messages), rejected=sum(rejections.values()),
+                  rejection_reasons=dict(rejections), duplicate=duplicate, conflicts=conflicts, gaps=gaps,
                   untimed=untimed, in_window=len(summaries), summaries=summaries,
                   hosts=dict(Counter(sid[0] for sid in accepted)),
                   workflow=workflow.overview(summaries),signals=result if messages else '不可判定')

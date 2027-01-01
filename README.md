@@ -143,7 +143,7 @@ $automate-delivery 结合本次任务和已提供的上次交接，复盘路径�
 | `$automate-delivery audit` | 检查 DeliveryKit 自有规则的重复、冲突、加载成本和可用代码替代的约束 |
 | `$automate-delivery audit delivery-mode` | 限定交付技能及共用说明，也可指定 `automate-delivery` |
 | `$automate-delivery eval` | 对照原规则评估审计候选，缺少独立回放时标明未证 |
-| `$automate-delivery eval design` | 准备 8 个方案案例，核对已有的独立裁决 |
+| `$automate-delivery eval design` | 准备 10 个方案案例，核对已有的独立裁决 |
 | `$automate-delivery eval cr` | 准备 15 个 CR 案例，检查已知漏报与干扰项 |
 | `$automate-delivery eval compare` | 对照两版同条件记录，列出退化项和成本变化 |
 
@@ -224,6 +224,14 @@ python3 -I -B "$KIT/tools/observe.py" "$LOG"
 python3 -I -B "$KIT/skills/automate-delivery/signals.py" --days 7 "$LOG1" "$LOG2"
 ```
 
+两条命令都支持 `.jsonl.zst`，需本机已有 `zstd`。额外工作树须逐个指定 `--worktree 目录`，工具核对 Git 登记和公共仓库。已删除的工作树无法凭目录名恢复归属。
+
+仅在明确授权按工程、宿主和时间查找主日志时，用下面的命令代替文件列表。可只选一个宿主。发现模式仅返回统计，不能与短句分析、显示技能名称或指定文件混用。候选来源及限制见[日志适配约定](docs/guides/host-compatibility.md#复盘的兼容范围)。
+
+```bash
+python3 -I -B "$KIT/skills/automate-delivery/signals.py" --days 7 --discover codex --discover qoder
+```
+
 查看每个会话用过哪些 Skill，单会话看 `workflow.skills`，多会话看 `summaries[].workflow.skills`。外部技能默认编号，需显示名称时加 `--skill-names`。选择、调用、读取分别统计，判断是否重复加载时请核对方式和结果。
 
 两条命令默认输出 [流程观测](docs/guides/host-compatibility.md#流程观测)。单会话看 `workflow.steps` 和 `workflow.reviews`，跨会话先看 `workflow` 汇总，再查 `summaries` 里对应的会话。比如 V1 下的 C1 有完整回执，C2 没有回执，只能确认 C1 的记录完整。不要把 C1 的结论套到 C2 上。普通会话保留通用统计，中途启用或多技能协作时只按有依据的任务阶段判断，不计算全会话流程缺失率。
@@ -239,7 +247,7 @@ python3 -I -B "$SIG" --compare-at "$CHANGE_TIME" --days 7 "$LOG1" "$LOG2"
 
 ### 授权后分析用户短句
 
-要找出九类预设信号以外的问题，需明确允许当前模型读取指定日志中过滤后的用户短句。过滤可能遗漏姓名或业务信息。只选可交给当前模型的材料。脚本不另存日志，也不调用其他模型。
+要找出预设信号以外的问题，需明确允许当前模型读取指定日志中过滤后的用户短句。过滤可能遗漏姓名或业务信息。只选可交给当前模型的材料。脚本不另存日志，也不调用其他模型。
 
 ```bash
 SIG="$KIT/skills/automate-delivery/signals.py"

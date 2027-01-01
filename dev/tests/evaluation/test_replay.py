@@ -11,10 +11,12 @@ class EvaluationReplayTests(KitCase):
         from scripts import package
         cmd=ROOT/'tools/evaluate.py'
         rules,_=ev.suite('all')
-        self.assertEqual(len(rules),25)
-        self.assertEqual(len(ev.suite('design')[0]),10)
+        self.assertEqual(len(rules),30)
+        self.assertEqual(len(ev.suite('design')[0]),15)
         self.assertEqual(len(ev.suite('cr')[0]),15)
-        self.assertIn(f"准备 {len(ev.suite('cr')[0])} 个 CR 案例",(ROOT/'README.md').read_text())
+        readme=(ROOT/'README.md').read_text()
+        self.assertIn(f"准备 {len(ev.suite('cr')[0])} 个 CR 案例",readme)
+        self.assertIn(f"准备 {len(ev.suite('design')[0])} 个方案案例",readme)
         for bad in ('','abc','z'*64):
             self.assertEqual(cli(cmd,'template','cr','--snapshot',bad,fail=True).returncode,2)
         for name in ('prompts.json','rubrics.json'):
@@ -34,6 +36,25 @@ class EvaluationReplayTests(KitCase):
         for suffix in ('cr','design','compare'):
             for path in ('SKILL.md','rules.md'):
                 self.assertIn('eval '+suffix,(SIG.parent/path).read_text())
+
+    def test_design_method_evidence(self):
+        import evaluate as ev
+        rules,_=ev.suite('design')
+        run=self.evaluation_sample('design')
+        for case in ('D11','D12','D13','D14','D15'):
+            with self.subTest(case=case):
+                checks=ev.criteria(rules[case])
+                method,=[k for k,v in checks.items() if '揭盲后' in v and 'brainstorming' in v]
+                key=case+'/1'
+                marks=run['rows'][key]['checks']
+                marks[method]=None
+                self.assertEqual(ev.measure(run)['unknown'],{key:[method]})
+                marks[method]='fail'
+                self.assertEqual(ev.measure(run)['status'],'blocked')
+                marks[method]='pass'
+                marks['must1']='fail'
+                self.assertEqual(ev.measure(run)['failures'],{key:['must1']})
+                marks['must1']='pass'
 
     def test_review_round_evidence(self):
         import evaluate as ev
@@ -145,9 +166,9 @@ class EvaluationReplayTests(KitCase):
             row['costs']['tokens']=100
             b['rows'][key]['costs']['tokens']=200 if key.startswith('D') else 90
         result=ev.compare(a,b)
-        self.assertEqual(result['costs']['tokens']['median_delta'],-10)
+        self.assertEqual(result['costs']['tokens']['median_delta'],45)
         groups=result['costs_by_suite']
         self.assertEqual(groups['design']['tokens']['median_delta'],100)
-        self.assertEqual(groups['design']['tokens']['pairs'],20)
+        self.assertEqual(groups['design']['tokens']['pairs'],30)
         self.assertEqual(groups['cr']['tokens'],dict(pairs=30,median_delta=-10,increased=[]))
         self.assertIsNone(groups['cr']['calls']['median_delta'])

@@ -41,4 +41,8 @@ python3 -I -B dev/scripts/package.py
 
 ## 研究记录
 
-[上游比较](../research/upstream-comparison-2026-12-26.md) · [pstack 核查](../research/pstack-audit.md) · [ECC](../research/ecc-research-2026-12-31.md) · [Ponytail](../research/ponytail-research-2026-12-31.md)
+[试查与效果验证](../design/rule-conflict-validation.md)
+
+[规则与 Skill 冲突审计方案](../design/harness-adoption.md)说明用户主动发起的条件、检查范围和移除方式。
+
+[上游比较](../research/upstream-comparison-2026-12-26.md) · [pstack 核查](../research/pstack-audit.md) · [ECC](../research/ecc-research-2026-12-31.md) · [Ponytail](../research/ponytail-research-2026-12-31.md) · [Better Harness](../research/better-harness-research-2027-01-01.md) · [GitHub 同类项目](../research/harness-projects-2027-01-01.md)

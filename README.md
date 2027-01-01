@@ -151,6 +151,12 @@ $automate-delivery 结合本次任务和已提供的上次交接，复盘路径�
 
 审计和评测均不读取会话日志。审计按[改进价值](#从复盘到修复)列出全部有效建议，采纳另行授权。只想看文件大小、重复句位置和失效链接时，在仓库根目录执行 `python3 -I -B tools/rule_audit.py`。脚本只提供线索，语义裁决由[规则审计](skills/automate-delivery/rules.md)完成。
 
+### 环境规则检查
+
+在 Codex 直接发送 `$automate-delivery audit environment`，在 Qoder 发送 `/automate-delivery audit environment`。默认只读比较当前项目中可见且获准访问的指令、Rules、DeliveryKit 和已安装的 Skill。可在命令后限定范围，例如 `$automate-delivery audit environment 只比较 A 和 B 在代码审核时的要求`。
+
+只有本次直接请求才按需读取[独立提示词](docs/prompts/rule-conflict.md)，报告后结束，不修改规则或卸载技能。普通复盘、单独的 `audit` 和 `eval` 不触发。未安装时也可直接复制提示词使用。
+
 ## 新机器开始使用
 
 在 macOS 或 Linux 准备 Python 3.9+、时区数据和 Git。解压 DeliveryKit 产品包后进入根目录运行以下命令。

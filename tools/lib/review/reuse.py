@@ -5,7 +5,7 @@ from pathlib import Path
 from upstream import snapshot
 from lib.validation import require, digest
 from lib.git_ops import git, commit, paths
-from lib.review.inventory import changes, untracked_paths, ids
+from lib.review.inventory import changes, untracked_paths, ids, workspace
 from lib.review.verification import expand, field, verify
 
 
@@ -43,7 +43,7 @@ def inventory_delta(scope, previous):
         before, after = (m.get('acceptance',{}).get('mapping',{}) for m in (old,new))
         result['acceptance_changes'] = {k:dict(before=before.get(k),after=after.get(k))
                                         for k in sorted(before.keys()|after.keys()) if before.get(k)!=after.get(k)}
-        result['removed_requirements'] = sorted(set(old['requirements'])-set(new['requirements']))
+    result['removed_requirements'] = sorted(set(old['requirements'])-set(new['requirements']))
     require(re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}',old['head']) and commit(old['head'])==old['head'],
             'expected a full previous commit ID')
     if old.get('target') != new.get('target'):
@@ -179,9 +179,17 @@ def reuse(scope, request):
 def clean_checkout(head):
     # No global filters or external diff drivers. Fail closed on ambiguous state.
     flags = ('--no-ext-diff', '--no-textconv', '--name-only', '-z')
-    return (not git('diff', '--cached', *flags, head, '--')
-            and not git('diff', *flags, '--') and not untracked_paths()
-            and commit('HEAD') == head)
+    # An intent-to-add placeholder can match either an absent path or an empty HEAD blob.
+    for view in ('--ita-invisible-in-index', '--ita-visible-in-index'):
+        if git('diff', '--cached', *flags, view, '--ignore-submodules=none', head, '--'):
+            return False
+    if untracked_paths():
+        return False
+    try:
+        return not any(workspace(head, status_only=True)) and commit('HEAD') == head
+    except (OSError, ValueError):
+        # Unsupported or unreadable checkouts can still be reviewed as Git objects.
+        return False
 
 
 def coverage_prefixes(values):

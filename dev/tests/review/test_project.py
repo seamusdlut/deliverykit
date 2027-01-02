@@ -75,6 +75,16 @@ class ReviewProjectTests(KitCase):
         git('commit','-m','advanced')
         self.scope('staged',data=reviewed,code=1)
 
+    def test_compatibility_options(self):
+        self.review_repo()
+        def saved(*flags):
+            return ['--options',json.dumps(self.scope('options',*flags))]
+        branch = saved('--target','base','--worktree')
+        self.assertEqual(self.scope('prepare',*branch,'--compat')['compatibility']['status'],'clean')
+        self.scope('compat',*branch,code=1)
+        self.scope('prepare',*saved('--worktree'),'--compat',code=1)
+        self.assertEqual(self.scope('compat',*saved('--target','base'))['status'],'clean')
+
     def test_scope_options(self):
         git = self.review_repo()
         spec = self.project/'spec file.md'

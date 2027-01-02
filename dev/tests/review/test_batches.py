@@ -2,6 +2,16 @@ from tests.support import KitCase, MODE
 
 
 class ReviewBatchesTests(KitCase):
+    def test_single_delta(self):
+        self.review_repo()
+        def args(*names):
+            return ['--target','base',*[arg for name in names for arg in ('--requirement',name)]]
+        previous = self.scope('collect',*args('A','B'))
+        for names, removed in [(('A',),['B']), ((),['A','B']), (('B','A'),[]), (('A','B','C'),[])]:
+            diff = self.scope('delta',*args(*names),data=previous)
+            self.assertEqual(diff['removed_requirements'],removed)
+            self.assertNotIn('acceptance_changes',diff)
+
     def test_39_batch_inventory(self):
         git=self.review_repo()
         (self.project/'later').write_text('unexpected B2 code')

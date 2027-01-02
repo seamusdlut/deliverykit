@@ -42,8 +42,13 @@ def inventory(paths):
                 claim = re.sub(r'^(?:- |\d+\. )','',part.strip())
                 if len(claim) >= 12:
                     sentences.setdefault(claim, []).append(f'{key}:{n}')
+    groups = {}
+    for refs in sentences.values():
+        if len(refs) > 1:
+            locations = tuple(refs)
+            groups[locations] = groups.get(locations, 0) + 1
     return dict(files=sizes, bytes=sum(sizes.values()), broken_links=broken,
-                duplicates=[refs for refs in sentences.values() if len(refs)>1])
+                duplicates=[list(refs) for refs in groups], duplicate_counts=list(groups.values()))
 
 
 def main():

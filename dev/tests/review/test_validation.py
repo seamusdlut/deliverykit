@@ -55,6 +55,52 @@ class ValidationTests(KitCase):
         git('restore', '--staged', '--worktree', 'a')
         self.scope('validation', '--target', 'base', data=request, code=1)
 
+    def test_hidden_checkout_changes(self):
+        git = self.review_repo()
+        clean = self.scope()
+        self.assertTrue(clean['clean_checkout'])
+        check = dict(candidate=clean['candidate'], result='passed', command='unit', evidence='ok')
+        path = self.project/'a'
+        original = path.read_bytes()
+        for flag in ('assume-unchanged', 'skip-worktree'):
+            with self.subTest(flag=flag):
+                git('update-index', '--'+flag, 'a')
+                path.write_bytes(b'uncommitted')
+                hidden = self.scope()
+                self.assertEqual(hidden['candidate'], clean['candidate'])
+                self.assertFalse(hidden['clean_checkout'])
+                self.scope('validation', data=dict(previous=clean, checks=[check]), code=1)
+                path.write_bytes(original)
+                git('update-index', '--no-'+flag, 'a')
+                self.scope('validation', data=dict(previous=hidden, checks=[check]), code=1)
+                self.assertTrue(self.scope()['clean_checkout'])
+
+    def test_empty_intent_to_add(self):
+        git = self.review_repo()
+        path = self.project/'empty'
+        for tracked in (False, True):
+            with self.subTest(tracked=tracked):
+                if tracked:
+                    path.touch()
+                    git('add', 'empty')
+                    git('commit', '-m', 'track empty file')
+                clean = self.scope()
+                self.assertTrue(clean['clean_checkout'])
+                check = dict(candidate=clean['candidate'], result='passed', command='unit', evidence='ok')
+                if tracked:
+                    git('rm', '--cached', 'empty')
+                else:
+                    path.touch()
+                git('add', '-N', 'empty')
+                pending = self.scope()
+                self.scope('validation', data=dict(previous=clean, checks=[check]), code=1)
+                git('restore', '--staged', 'empty')
+                if not tracked:
+                    path.unlink()
+                self.assertFalse(pending['clean_checkout'])
+                self.scope('validation', data=dict(previous=pending, checks=[check]), code=1)
+                self.assertTrue(self.scope()['clean_checkout'])
+
     def test_validation_directory_prefix(self):
         self.review_repo()
         previous = self.scope('collect', '--worktree')

@@ -21,12 +21,17 @@ class UpstreamGuidesTests(KitCase):
             self.assertIn(b'records_complete',result.stdout)
             self.assertNotIn(b'--later',result.stdout)
             self.assertNotIn(b'needs_confirmation',result.stdout)
+        merge = section('merge')
+        for result in (light,standard):
+            self.assertIn(b'minimum', result.stdout)
+            self.assertNotIn(b'--verify-report', result.stdout)
+        self.assertIn(b'--verify-report', merge.stdout)
         self.assertIn(b'"single"',light.stdout)
         self.assertNotIn(b'"assignments"',light.stdout)
         self.assertIn(b'"assignments"',standard.stdout)
         self.assertIn(b'needs_confirmation',reuse.stdout)
         self.assertIn(b'--later',batch.stdout)
-        self.assertEqual(standard.stdout+reuse.stdout+batch.stdout,
+        self.assertEqual(standard.stdout+merge.stdout+reuse.stdout+batch.stdout,
                          (ROOT/'docs/reference/review-scope.md').read_bytes())
         seen = light.stderr.decode().strip()
         self.assertFalse(section('light','--seen',seen).stdout)
@@ -34,9 +39,9 @@ class UpstreamGuidesTests(KitCase):
         with patch.object(u, 'ROOT', self.project), patch.object(u,'LOCK',self.project/'upstream.lock'):
             path = self.project/u.GUIDE
             path.parent.mkdir(parents=True)
-            path.write_bytes(standard.stdout + reuse.stdout + batch.stdout)
+            path.write_bytes(standard.stdout + merge.stdout + reuse.stdout + batch.stdout)
             original = u.snapshot()
-            path.write_bytes(standard.stdout + batch.stdout)
+            path.write_bytes(standard.stdout + merge.stdout + batch.stdout)
             self.assertNotEqual(u.snapshot(),original)
             with self.assertRaisesRegex(ValueError, 'headings changed'):
                 u.guide('light')
@@ -50,6 +55,8 @@ class UpstreamGuidesTests(KitCase):
         code=(MODE/'playbooks/review-code.md').read_text()
         for name in ('light','standard','batch','reuse'):
             self.assertIn(('指南',name),reading_references(code,reference_names()))
+        verification=(MODE/'playbooks/review-verification.md').read_text()
+        self.assertIn(('指南','merge'),reading_references(verification,reference_names()))
         self.assertIn('同一根因只裁决一次',code)
         self.assertIn('文档受影响',(MODE/'playbooks/review.md').read_text())
 
@@ -72,12 +79,13 @@ class UpstreamGuidesTests(KitCase):
         import rule_audit
         root=self.project/'skills/delivery-mode'
         root.mkdir(parents=True)
-        sentence='必须先核对相同候选和授权范围。'
+        sentence='必须先核对相同候选和授权范围。不同的句子也可能来自同一行。'
         (root/'SKILL.md').write_text(sentence+'[link](missing.md)')
         (root/'second.md').write_text(sentence)
         with patch.object(rule_audit,'ROOT',self.project):
             report=rule_audit.inventory([root/'SKILL.md',root/'second.md'])
             self.assertEqual(len(report['duplicates']),1)
+            self.assertEqual(report['duplicate_counts'],[2])
             self.assertEqual(len(report['broken_links']),1)
             link=root/'unsafe.md'
             link.symlink_to(root/'second.md')

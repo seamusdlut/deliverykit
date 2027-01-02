@@ -364,7 +364,7 @@ python3 -I -B tools/upstream.py principle premise
 python3 -I -B tools/upstream.py route --signal retry --signal repeated-failure
 ```
 
-`guide` 读取本地[范围工具说明](../../../docs/reference/review-scope.md)，该文件纳入任务快照。单人同证据的轻量审核选 `light`，其余选 `standard`。分批和整审追加 `batch`，差量与复用追加 `reuse`。各段使用同一快照和独立回执。读取量不决定验收范围。
+`guide` 读取本地[范围工具说明](../../../docs/reference/review-scope.md)，该文件纳入任务快照。单人同证据的轻量审核选 `light`，其余选 `standard`。分批和整审追加 `batch`，差量与复用追加 `reuse`。执行 merge-check 或复核其报告前追加 `merge`。各段使用同一快照和独立回执。读取量不决定验收范围。
 
 剧本以读取类型和反引号标注名称。读方法 `brainstorming` 取锁定片段，读原则 `causes` 取原则原文，读原生技能 `automate-me` 取原生技能全文，读指南 `standard` 取本地审核说明。分别使用 `method`、`principle`、`native`、`guide`。内部文档沿 Markdown 链接读取。宿主存在同名技能时仍沿上述路径读取，缺失时报告未证。术语举例、命令参数和用户指令不触发读取。
 

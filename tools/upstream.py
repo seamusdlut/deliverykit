@@ -122,10 +122,10 @@ def guide_sections():
     text = (ROOT/GUIDE).read_text(encoding='utf-8')
     headings = list(re.finditer(r'^## (.+)$', text, re.M))
     require([h[1] for h in headings] == [
-        '生成清单', '核对回执', '轻量审核', '分组与核对', '有条件地复用旧证据', '批次清单'
+        '生成清单', '核对回执', '轻量审核', '分组与核对', '合并树检查计划与报告', '有条件地复用旧证据', '批次清单'
     ], 'review guide headings changed')
-    group, reuse, batch = [h.start() for h in headings[-3:]]
-    return {'light': text[:group], 'standard': text[:reuse],
+    group, merge, reuse, batch = [h.start() for h in headings[-4:]]
+    return {'light': text[:group], 'standard': text[:merge], 'merge': text[merge:reuse],
             'reuse': text[reuse:batch], 'batch': text[batch:]}
 
 

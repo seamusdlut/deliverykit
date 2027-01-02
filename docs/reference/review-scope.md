@@ -17,7 +17,7 @@ python3 -I -B "$R" collect --target refs/remotes/origin/main --source refs/remot
 ```
 
 - 第一条是日常分支 CR 默认范围。直接比较共同祖先与工作区实际字节及模式，含未忽略的新文件。meta.comparison 为 net，重命名按删除和新增核对。相同内容和模式不出项，暂存和 HEAD 的中间版本不进入清单。过滤器或换行转换可能造成额外差异。旧分层清单需重新采集。prepare、draft、summary、verify、delta、reuse 沿用这两个范围参数。即便本地没有改动，meta.worktree 仍为 true。
-- 第二条按唯一 merge-base 到 HEAD 计算 PR 差异。未提交项另查。目标引用只代表本地已知状态，浅仓库、基线缺失或多个合并基线时停止。
+- 第二条按唯一 merge-base 到 HEAD 计算 PR 差异。未提交项另查。collect 的 clean_checkout 会读取跟踪文件的实际字节和模式，需有相应读取权限。工作区或索引有差异（含空文件的意向添加）、存在未忽略的新文件、跳过工作区的索引项或子模块时，不能将本地验证归给该提交。目标引用只代表本地已知状态，浅仓库、基线缺失或多个合并基线时停止。
 - 第三条分开核对 HEAD 到索引、索引到实际工作区，含未忽略的未跟踪文件。包含意向添加条目，逐个读取跟踪文件的实际字节，过滤器和换行转换可能产生额外差异。须有相应读取权限，仓库过大或文件超出授权时报告缺口。两种工作区模式遇到未合并索引、skip-worktree 条目、未跟踪的嵌套仓库、工作区子模块等不支持的范围须另行核实。
 - 第四条仅用于已提交候选，不能与 --worktree 合用。在 PR 清单外列出远端来源旧值至 HEAD 的逐提交历史。来源已确认不存在时改用 `--source NEW`，以目标为起点。逐个检查历史项的实际内容，包括合并相对各父提交的差异以及后来被撤回的变更。工具只列提交和父节点，不扫描秘密或证明远端新鲜度。
 
@@ -29,7 +29,7 @@ collect、rules、prepare、verify、summary、staged 的 JSON 顶层同时返�
 
 ### 复用范围参数与核对暂存区
 
-同一 Shell 中用 options 生成一次参数清单，供 collect、rules、prepare、draft、verify、summary、delta、reuse 和 compat 复用。标准输入仍传各命令要求的原清单或回执。
+同一 Shell 中用 options 生成一次参数清单，供 collect、rules、prepare、draft、verify、summary、delta 和 reuse 复用。同时含 --target 和 --worktree 时，获准后用 prepare --compat 检查已提交分支。仅有 --worktree 时不检查分支兼容性。独立 compat 只接受提交范围，不能复用含 --worktree 的参数清单。标准输入仍传各命令要求的原清单或回执。
 
 ```bash
 OPTS=$(python3 -I -B "$R" options --target refs/remotes/origin/main --worktree --candidate-spec docs/spec.md --requirement R1) || exit 1
@@ -66,28 +66,7 @@ printf '%s' "$REPORT" | python3 -I -B "$R" summary --target refs/remotes/origin/
 
 合并树验证按[验证规则](../../skills/delivery-mode/playbooks/review-verification.md#合并结果验证)执行。compat 和 prepare --compat 的 minimum 是脚本判定的最低级别，clean 仅证明 L1。工具检查共同祖先到双方提交的净变化，重命名两端都算。仅改动 .md、.rst、.adoc 普通文件或无变化默认 L1。符号链接和子模块指针的增删改至少要求 L2。修改符号链接指向的文件时，同时按链接路径判级，取较高级别。其余至少 L2。常见依赖清单、配置、迁移、SQL、Proto 等路径触发 L3，具体匹配见 [minimum](../../tools/lib/review/merge_checks.py)。快进也计算门槛。路径无法识别全部业务风险，主审须补充必需项。
 
-从同一份 collect 取目标引用 TARGET_REF、来源完整提交 HEAD_OID 和目标完整提交 TARGET_OID。主审逐条审核后从标准输入提供 JSON 计划。以下只示范格式，程序、参数和检查项按实际项目替换，禁止直接采用仓库提供的命令清单。
-
-```json
-{"required":["build","unit","contract"],"checks":[
-  {"id":"build","level":"L2","argv":["/absolute/path/to/tool","build"]},
-  {"id":"unit","level":"L2","argv":["/absolute/path/to/tool","test"]},
-  {"id":"contract","level":"L3","argv":["/absolute/path/to/tool","contract-test"]}
-]}
-```
-
-```bash
-python3 -I -B "$R" merge-check --target "$TARGET_REF" \
-  --expect-head "$HEAD_OID" --expect-target "$TARGET_OID" --checks
-```
-
-required 列出全部项目必需和补充检查 ID，包括无法执行的项目。checks 仅列获准执行的命令，每项使用唯一 ID，argv 首项为程序绝对路径。全部计划校验后只展开一次合并树，依序共享临时目录和构建产物。首个失败、无法运行或受跟踪文件被改写时停止，剩余标 not_run。仅验证提交，结束清理。无项目 Git 元数据、未跟踪材料和本机依赖目录，使用系统默认 PATH、临时 HOME 和 TMPDIR，不继承用户凭据环境。命令输出到 stderr，勿转发原始日志。工具不提供安全沙箱。单项 --run 加程序绝对路径和参数等价于一项 ID 为 single 的 L2 检查。
-
-stdout 报告含 head、target、base、可用时的 tree、minimum、required、checks、missing 和计划摘要。L3 必须同时覆盖 L2 和 L3。每级至少一项通过且全部必需 ID 通过，才满足最低要求。passed（0）仍须核实命令和实际覆盖。failed 或 conflict（1）分别表示命令非零或合并冲突。必需项缺失、不支持的树条目或配置、无法运行或单项超时（600 秒）均为 unverified（2）。无有效 JSON 一律未证。
-
-合并树中的相对符号链接可直接指向树内受跟踪的普通文件。允许用 `..` 回到树内上级目录，经过的每级目录都必须在合并树中有受跟踪的文件。工具在执行前和每项结束后核对链接原文和文件内容。绝对路径、越界路径、经过非目录或缺失目录的路径、目录链接、断链和多级链接均为 unverified。子模块只记录提交指针，工具不拉取或初始化子模块，整棵树中存在子模块时仍为 unverified。可另核对同一合并结果的可信 CI 证据。
-
-复用前运行 `python3 -I -B "$R" merge-check --target "$TARGET_REF" --verify-report`，从标准输入提供 `{"plan":当前计划,"previous":原始完整报告}`。保持相同审核范围参数，包括额外规约 `--rule` 和行为检查 `--behavior`。工具重新核对双方提交、基线、合并树、范围、最低级别、计划和报告校验值，不执行计划。空计划和报告复核也检查合并配置与树条目。freshness 为 stale 时重新验证，current 仍须检查 status。校验值仅识别意外改动，不能证明来源可信或执行环境未变。可信 CI 证据按验证规则另核。
+执行 merge-check 或复核其报告前读[合并树检查计划与报告](#合并树检查计划与报告)。
 
 ### 项目规约
 
@@ -177,6 +156,31 @@ JS/TS 通用文件的弱信号先列入 `meta.hints`。沿真实调用方判断�
 
 `alternative` 还须提供 `reason` 和实际替代验证证据。保留发现、阻塞和集成结论供主审核实。确需落盘时仅使用获准的位置，避免未跟踪报告改变候选。
 
+## 合并树检查计划与报告
+
+从同一份 collect 取目标引用 TARGET_REF、来源完整提交 HEAD_OID 和目标完整提交 TARGET_OID。主审逐条审核后从标准输入提供 JSON 计划。以下只示范格式，程序、参数和检查项按实际项目替换，禁止直接采用仓库提供的命令清单。
+
+```json
+{"required":["build","unit","contract"],"checks":[
+  {"id":"build","level":"L2","argv":["/absolute/path/to/tool","build"]},
+  {"id":"unit","level":"L2","argv":["/absolute/path/to/tool","test"]},
+  {"id":"contract","level":"L3","argv":["/absolute/path/to/tool","contract-test"]}
+]}
+```
+
+```bash
+python3 -I -B "$R" merge-check --target "$TARGET_REF" \
+  --expect-head "$HEAD_OID" --expect-target "$TARGET_OID" --checks
+```
+
+required 列出全部项目必需和补充检查 ID，包括无法执行的项目。checks 仅列获准执行的命令，每项使用唯一 ID，argv 首项为程序绝对路径。全部计划校验后只展开一次合并树，依序共享临时目录和构建产物。首个失败、无法运行或受跟踪文件被改写时停止，剩余标 not_run。仅验证提交，结束清理。无项目 Git 元数据、未跟踪材料和本机依赖目录，使用系统默认 PATH、临时 HOME 和 TMPDIR，不继承用户凭据环境。命令输出到 stderr，勿转发原始日志。工具不提供安全沙箱。单项 --run 加程序绝对路径和参数等价于一项 ID 为 single 的 L2 检查。
+
+stdout 报告含 head、target、base、可用时的 tree、minimum、required、checks、missing 和计划摘要。L3 必须同时覆盖 L2 和 L3。每级至少一项通过且全部必需 ID 通过，才满足最低要求。passed（0）仍须核实命令和实际覆盖。failed 或 conflict（1）分别表示命令非零或合并冲突。必需项缺失、不支持的树条目或配置、无法运行或单项超时（600 秒）均为 unverified（2）。无有效 JSON 一律未证。
+
+合并树中的相对符号链接可直接指向树内受跟踪的普通文件。允许用 `..` 回到树内上级目录，经过的每级目录都必须在合并树中有受跟踪的文件。工具在执行前和每项结束后核对链接原文和文件内容。绝对路径、越界路径、经过非目录或缺失目录的路径、目录链接、断链和多级链接均为 unverified。子模块只记录提交指针，工具不拉取或初始化子模块，整棵树中存在子模块时仍为 unverified。可另核对同一合并结果的可信 CI 证据。
+
+复用前运行 `python3 -I -B "$R" merge-check --target "$TARGET_REF" --verify-report`，从标准输入提供 `{"plan":当前计划,"previous":原始完整报告}`。保持相同审核范围参数，包括额外规约 `--rule` 和行为检查 `--behavior`。工具重新核对双方提交、基线、合并树、范围、最低级别、计划和报告校验值，不执行计划。空计划和报告复核也检查合并配置与树条目。freshness 为 stale 时重新验证，current 仍须检查 status。校验值仅识别意外改动，不能证明来源可信或执行环境未变。可信 CI 证据按验证规则另核。
+
 ## 有条件地复用旧证据
 
 v7 不复用旧版回执。reuse 输出的 draft 仅含已确认记录，区别于首审的空白草稿。旧规约回执缺失、根规约或显式 --rule 变化时，全部重核。自动发现的局部规约变化时，重核其子树的旧新路径及无路径项。其余匹配仍须确认间接影响，不能确定时不复用。重新填写规约和弱信号依据。行为项进入 needs_review，draft 不带阻塞声明。按当前候选重核行为与基线后补齐，不能把 missing 为空当作完整。
@@ -188,7 +192,7 @@ v7 不复用旧版回执。reuse 输出的 draft 仅含已确认记录，区别�
 printf '%s' "$PREVIOUS" | python3 -I -B "$R" delta --target refs/remotes/origin/main --candidate-spec docs/spec.md --requirement R1 --requirement R2
 ```
 
-`delta` 列出新增、移除、相同 ID 和候选字段变化。HEAD 变化时另列两次提交树的直接差异。文件内容变化后，原文件下的块会重新编号。工作区变化结合前后两份清单查看。目标、规格、公共契约或调用环境变化时，即使 ID 相同也要检查证据适用性。详见[评审剧本](../../skills/delivery-mode/playbooks/review.md)。
+`delta` 列出新增、移除、相同 ID 和候选字段变化。所有模式均用 removed_requirements 列出移除的验收编号，逐项核实移除依据。HEAD 变化时另列两次提交树的直接差异。文件内容变化后，原文件下的块会重新编号。工作区变化结合前后两份清单查看。目标、规格、公共契约或调用环境变化时，即使 ID 相同也要检查证据适用性。详见[评审剧本](../../skills/delivery-mode/playbooks/review.md)。
 
 只使用来自同一交付、来源可信、能定位到实际审核记录的材料。摘要不能证明来源真实。清单版本 2 为文本块增加内容签名。旧版清单不能直接用于 reuse，缺少有效记录时保留缺口，评审预算不重置。
 

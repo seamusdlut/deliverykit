@@ -64,7 +64,7 @@
 
 ## 完整代码审核与增量覆盖
 
-用 `python3 -I -B "$KIT/tools/upstream.py" guide 名称 --expect "$S"` 按需读取[范围工具说明](../../../docs/reference/review-scope.md)。单人同证据轻量审核读指南 `light`，其他情况读指南 `standard`。分批或整审补读指南 `batch`，差量和复用补读指南 `reuse`。只补缺少的章节。快照不符即停，章节定位失败核对同快照原文。工具只查记录，不能判定业务正确或授权。
+用 `python3 -I -B "$KIT/tools/upstream.py" guide 名称 --expect "$S"` 按需读取[范围工具说明](../../../docs/reference/review-scope.md)。单人同证据轻量审核读指南 `light`，首次标准或深度审核读指南 `standard`。已完整读取同快照轻量指南且原文仍在上下文时，升级或分组只补读指南 `groups`。分批或整审补读指南 `batch`，差量和复用补读指南 `reuse`。只补缺少的章节。快照不符即停，章节定位失败核对同快照原文。工具只查记录，不能判定业务正确或授权。
 
 1. 从需求独立提取验收编号和反例，包括尚未实现的要求。普通单批也须用 --requirement 逐条绑定已确认的验收编号，候选内的规格用 --candidate-spec 绑定，独立提供的磁盘规格用 --spec 并核实适用版本。复验用 delta 的 removed_requirements 核实消失的验收编号，分批或整审时再用 acceptance_changes 排查延期、阶段目标缩减和约束移除的依据。所有清单和回执命令沿用相同依据。分批传全部编号及 --batch 分类，整审用 --all。用 prepare 核对目标、基线、适用规约和范围，按需用 collect 保留完整清单。逐项判断 hints，排除要有依据，界面和间接影响用 --behavior 补齐。默认分支审核全程传 `--target <目标> --worktree`，只审 PR 用 `--target <目标>`，只审工作区用 `--worktree`。范围不明只给局部结论。
 2. 按业务行为分组，保留同一行为上下文。可用 draft 准备待填回执。给文件、块、验收和历史项分配唯一主责。每名审查员内部串行分组，交叉审核分别核验回执，汇总时每个 ID 只签收一次。分组不增加轮次。

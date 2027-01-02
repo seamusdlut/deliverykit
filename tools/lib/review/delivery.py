@@ -4,7 +4,8 @@ import re
 import subprocess
 
 from lib.git_ops import git
-from lib.validation import require
+from lib.review.inventory import spec_digest
+from lib.validation import digest, require
 
 
 CHAINS = {
@@ -127,11 +128,34 @@ def plan(text, branch, head, remote=None, base=None, remote_head=None):
     return result
 
 
+def freeze(plan, inventory, branch, head, action):
+    """Bind the reviewed push range. A PR follows the verified publication of HEAD."""
+    require(not plan['blockers'] and 'push' in plan['steps'], 'blocked or local-only delivery')
+    meta = inventory['meta']
+    candidate = digest(dict(meta=meta, items=inventory['items']))
+    require(candidate == inventory['candidate'] and meta['version'] == 7 and not meta.get('worktree')
+            and meta['repo'] == os.getcwd() and meta['branch'] == branch and meta['head'] == head
+            and meta['source_ref'], 'expected reviewed committed delivery inventory')
+    require(isinstance(meta['spec'], dict) and all(spec_digest(path) == value for path,value in meta['spec'].items()),
+            'delivery specification changed')
+    old = None if meta['source_ref'] == 'NEW' else meta['source']
+    target = plan['target_tip']
+    if not target and plan['target'] == branch and old is None:
+        # A new explicit push destination has no old tip. Review against the base.
+        target = remote_refs(plan['remote'])[0].get(plan['base'])
+    require(target and target == meta['target'], 'delivery target changed or unavailable')
+    expected = head if action and action.get('action') == 'pr' else old
+    require(plan['published'] == expected, 'delivery source changed or not published')
+    remote = plan['remote']
+    urls = [git('remote','get-url',*flags,'--all',remote).hex() for flags in ((),('--push',))]
+    return digest([candidate, remote, urls, plan['steps'], plan['target'], plan['base'], plan['remote_head']])
+
+
 def check_action(plan, action, branch, head):
     """Check the proposed shared step against a fresh preflight, without executing it."""
     require(not plan['blockers'] and isinstance(action, dict), 'blocked or invalid delivery action')
     name = action.get('action')
     require(name in ('push', 'pr') and name in plan['steps'], 'action outside delivery plan')
     target = plan['destination'] if name == 'push' else plan['target']
-    expected = dict(action=name, remote=plan['remote'], source=branch, target=target, head=head)
+    expected = dict(action=name, remote=plan['remote'], source=branch, target=target, head=head, frozen=plan['frozen'])
     require(action == expected, 'delivery action or candidate mismatch')

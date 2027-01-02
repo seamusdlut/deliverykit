@@ -24,7 +24,7 @@ def resolve_link(source, link, root=ROOT):
     return kit_file(source.parent / target, root) if target.parts else source
 
 
-def local_links(body):
+def local_links(body, *, anchors=False):
     """Literal inline links in KIT rules, excluding examples and external URLs."""
     body = re.sub(r'^```.*?^```[ \t]*$', '', body, flags=re.M | re.S)
     # Consume standalone code spans without stripping code inside a link label.
@@ -42,7 +42,7 @@ def local_links(body):
                     depth -= 1
                     if not depth:
                         link = line[start:end]
-                        if link and not re.match(r'(?:[a-zA-Z][\w+.-]*:|//|#)', link):
+                        if link and (anchors or not link.startswith('#')) and not re.match(r'(?:[a-zA-Z][\w+.-]*:|//)', link):
                             yield match[1].replace('`', ''), link
                         break
 

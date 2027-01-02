@@ -119,7 +119,9 @@ flowchart TD
 
 ## 交付预检
 
-`--check-action` 接受一个 JSON 参数，例如 `{"action":"pr","remote":"origin","source":"topic","target":"dev","head":"完整提交号"}`。从实际拟执行的操作取值。推送时 action 为 push，target 必须是获准的同名来源分支。pr 的 target 是审核目标。阻塞、提交变化、未知字段、自动合并和合并动作均拒绝。该离线检查只核对参数，不拦截外部工具，也不证明用户已授权、推送已成功或审批已完成。
+提交完成后，按交付剧本核实最新远端引用和本地远端跟踪引用。必须一致，缺失或过期时先核实，不能自动 fetch。用 `collect --target 目标引用 --source 来源旧值` 生成并审核完整清单。来源确实不存在时用 NEW，显式推送同名新分支时以项目基准为目标。沿用原 `project --delivery` 指令和选项，追加 `--freeze`，从标准输入传入这份完整 JSON，保留 `delivery.frozen`。摘要绑定审核候选、仓库、远端地址、动作链与目标。不能在动作校验失败后自行刷新摘要。
+
+每次执行前重新核实远端，改用 `--check-action` 并从标准输入传入同一清单。推送前来源须保持旧值。提 PR 前须已核实远端来源为审核过的 HEAD。参数示例为 `{"action":"pr","remote":"origin","source":"topic","target":"dev","head":"完整提交号","frozen":"原冻结摘要"}`。从实际拟执行的操作取值。推送时 action 为 push，target 必须是获准的同名来源分支。pr 的 target 是审核目标。阻塞、提交变化、未知字段、自动合并和合并动作均拒绝。该离线检查只核对参数，不拦截外部工具，也不证明用户已授权、推送已成功或审批已完成。
 
 
 `python3 -I -B "$KIT/tools/review_scope.py" project --delivery "commit push  pr"` 在 project 的工作区信息外返回 delivery。传入完整指令，语法和授权见[授权表](../../skills/delivery-mode/gates.md)。工具只读本地 Git，不执行步骤。每个交付参数只能传一次，重复或语法错误退出非零。成功解析仍须核对 blockers 和真实授权。

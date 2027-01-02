@@ -14,6 +14,7 @@ class UpstreamGuidesTests(KitCase):
             return cli(UP,'guide',key,'--expect',snap,*args)
         light = section('light')
         standard = section('standard')
+        self.assertEqual(light.stdout + section('groups').stdout, standard.stdout)
         reuse = section('reuse')
         batch = section('batch')
         for result in (light,standard):
@@ -48,12 +49,22 @@ class UpstreamGuidesTests(KitCase):
         cli(UP,'guide','other',fail=True)
         cli(UP,'guide','light','--expect','old',fail=True)
 
+    def test_execution_and_observation_boundaries(self):
+        intro = u.guide('light').decode().split('## 生成清单')[0]
+        self.assertNotIn('所有子命令只读',intro)
+        for term in ('临时裸仓库','--checks','--run','仅复核报告时不执行计划','不提供安全沙箱','授权表'):
+            self.assertIn(term,intro)
+        entry = (SIG.parent/'SKILL.md').read_text()
+        limits = entry.split('## 访问层级')[1].split('1. 默认')[0]
+        for term in ('仅支持聚合统计','--semantic','--focus','--skill-names','--since-update','1–45'):
+            self.assertIn(term,limits)
+
     def test_44_loading(self):
         entry=(MODE/'SKILL.md').read_text()
         self.assertNotIn('首次实质输出前读方法 `unslop`',entry)
         self.assertIn('按需读方法 `unslop`',entry)
         code=(MODE/'playbooks/review-code.md').read_text()
-        for name in ('light','standard','batch','reuse'):
+        for name in ('light','standard','groups','batch','reuse'):
             self.assertIn(('指南',name),reading_references(code,reference_names()))
         verification=(MODE/'playbooks/review-verification.md').read_text()
         self.assertIn(('指南','merge'),reading_references(verification,reference_names()))
@@ -74,6 +85,7 @@ class UpstreamGuidesTests(KitCase):
         self.assertNotIn('skills/automate-delivery/SKILL.md',mode['files'])
         self.assertIn('skills/automate-delivery/rules.md',full['files'])
         self.assertFalse(full['broken_links'])
+        self.assertFalse(full['broken_anchors'])
         cli(tool,'../other',fail=True)
         cli(tool,'--expect','old',fail=True)
         import rule_audit
@@ -87,6 +99,11 @@ class UpstreamGuidesTests(KitCase):
             self.assertEqual(len(report['duplicates']),1)
             self.assertEqual(report['duplicate_counts'],[2])
             self.assertEqual(len(report['broken_links']),1)
+            (root/'second.md').write_text("## 标题\n```\n## 假标题\n```\n")
+            (root/'SKILL.md').write_text("# 本页\n[ok](#本页)[ok](second.md#标题)"
+                                        "[bad](#缺失)[bad](second.md#假标题)[外部](https://a/#x)")
+            self.assertEqual(rule_audit.inventory([root/'SKILL.md'])['broken_anchors'],
+                             [['skills/delivery-mode/SKILL.md',link] for link in ('#缺失','second.md#假标题')])
             link=root/'unsafe.md'
             link.symlink_to(root/'second.md')
             with self.assertRaises(ValueError):

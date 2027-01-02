@@ -1,6 +1,6 @@
 # 核对 CR 范围
 
-从业务子目录运行 `python3 -I -B "$KIT/tools/review_scope.py" project --root-only` 获取 Git 根目录。省略 --root-only 时输出 JSON，包含仓库与 KIT 路径、分支、HEAD、暂存、未暂存及未跟踪路径。按原始字节比较已跟踪文件，可能与 Git 过滤后的状态不同。嵌套仓库取最近一层，需核对委托对象。其余命令在被审 Git 仓库根目录运行。沿用技能入口 kit.py 输出的 `KIT` 绝对路径。所有子命令只读本地数据，除 --root-only 外输出 JSON，不申请权限、不访问远端、不写审核文件。先确认目标引用和项目规则，按实际情况替换示例中的引用、规格文件和需求编号。
+从业务子目录运行 `python3 -I -B "$KIT/tools/review_scope.py" project --root-only` 获取 Git 根目录。省略 --root-only 时输出 JSON，包含仓库与 KIT 路径、分支、HEAD、暂存、未暂存及未跟踪路径。按原始字节比较已跟踪文件，可能与 Git 过滤后的状态不同。嵌套仓库取最近一层，需核对委托对象。其余命令在被审 Git 仓库根目录运行。沿用技能入口 kit.py 输出的 `KIT` 绝对路径。除 --root-only 外输出 JSON。范围采集和回执核对只读本地项目。compat 和 prepare --compat 可创建项目外临时裸仓库。merge-check --checks 或 --run 可在临时目录执行外部命令。仅复核报告时不执行计划。工具不提供安全沙箱，运行前按[授权表](../../skills/delivery-mode/gates.md)核实写入、联网和其他副作用。先确认目标引用和项目规则，按实际情况替换示例中的引用、规格文件和需求编号。
 
 工具只核对工作目录对应的仓库及默认索引。设置了 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR` 或 `GIT_INDEX_FILE` 时会停止，避免误用另一份仓库或暂存区的结果。使用自定义索引时需另行核实实际提交内容。
 

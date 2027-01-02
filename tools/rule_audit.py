@@ -23,16 +23,25 @@ def files(scope):
 
 def inventory(paths):
     sizes, sentences, broken = {}, {}, []
+    headings, broken_anchors = {}, []
     for path in sorted(paths):
         key = str(path.relative_to(ROOT))
         u.require(path.resolve() == path and path.is_file(), 'invalid rule file: '+key)
         raw = path.read_bytes()
         sizes[key] = len(raw)
         body = raw.decode('utf-8')
-        # Only inspect literal relative links. Never follow them to load more text.
-        for _, link in local_links(body):
+        # Only read anchor targets after checking that they resolve inside KIT.
+        for _, link in local_links(body, anchors=True):
             try:
-                resolve_link(path, link, ROOT)
+                target = resolve_link(path, link, ROOT)
+                anchor = link.partition('#')[2]
+                if anchor and target.suffix == '.md':
+                    if target not in headings:
+                        text = re.sub(r'^```.*?^```[ \t]*$', '', target.read_text(encoding='utf-8'),
+                                      flags=re.M | re.S)
+                        headings[target] = set(re.findall(r'^#{1,6} (.+)$', text, re.M))
+                    if anchor not in headings[target]:
+                        broken_anchors.append([key,link])
             except (OSError, RuntimeError, ValueError):
                 broken.append([key,link])
         for n,line in enumerate(body.splitlines(),1):
@@ -47,7 +56,7 @@ def inventory(paths):
         if len(refs) > 1:
             locations = tuple(refs)
             groups[locations] = groups.get(locations, 0) + 1
-    return dict(files=sizes, bytes=sum(sizes.values()), broken_links=broken,
+    return dict(files=sizes, bytes=sum(sizes.values()), broken_links=broken, broken_anchors=broken_anchors,
                 duplicates=[list(refs) for refs in groups], duplicate_counts=list(groups.values()))
 
 

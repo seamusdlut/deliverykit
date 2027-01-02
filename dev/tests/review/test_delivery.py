@@ -10,6 +10,7 @@ class DeliveryTests(KitCase):
         self.git('remote', 'add', 'origin', 'https://private@example.invalid/team/repo')
         self.git('update-ref', 'refs/remotes/origin/base', 'HEAD')
         self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/base')
+        self.git('update-ref','refs/remotes/origin/dev','HEAD')
 
     def plan(self, command, *args, fail=False):
         result = cli(ROOT/'tools/review_scope.py', 'project', '--delivery', command, *args,
@@ -150,13 +151,64 @@ class DeliveryTests(KitCase):
             self.assertIn('commit push pr',body)
         self.assertIn('project --delivery',(MODE/'playbooks/delivery.md').read_text())
 
+    def freeze(self, source='NEW'):
+        self.inventory = self.scope('collect','--target','refs/remotes/origin/dev','--source',source)
+        return self.scope('project','--delivery','pr dev','--freeze',
+                          data=self.inventory)['delivery']['frozen']
+
+    def test_frozen_delivery(self):
+        old = self.git('rev-parse','HEAD').decode().strip()
+        self.git('commit','--allow-empty','-m','next')
+        head = self.git('rev-parse','HEAD').decode().strip()
+        action = dict(action='push',remote='origin',source='topic',target='topic',head=head,
+                      frozen=self.freeze())
+        def check(code=1):
+            self.scope('project','--delivery','pr dev','--check-action',json.dumps(action),
+                       data=self.inventory,code=code)
+        check(0)
+        self.git('update-ref','refs/remotes/origin/dev',head)
+        check()
+        self.git('update-ref','refs/remotes/origin/dev',old)
+        self.git('update-ref','refs/remotes/origin/topic',old)
+        check()
+        action['frozen'] = self.freeze(old)
+        check(0)
+        self.git('update-ref','refs/remotes/origin/topic',head)
+        check()
+        action.update(action='pr',target='dev')
+        check(0)
+        self.git('remote','set-url','--push','origin','https://example.invalid/other')
+        check()
+
+    def test_direct_freeze_binds_review_and_repo(self):
+        head = self.git('rev-parse','HEAD').decode().strip()
+        for request, branch, source in [('push topic','topic','NEW'), ('push base','base',head)]:
+            self.git('checkout',branch)
+            flags = ('--target','refs/remotes/origin/base','--source',source)
+            reviewed = self.scope('collect',*flags)
+            args = ('project','--delivery',request)
+            frozen = self.scope(*args,'--freeze',data=reviewed)['delivery']['frozen']
+            action = dict(action='push', remote='origin', source=branch, target=branch,
+                          head=head, frozen=frozen)
+            check = (*args,'--check-action',json.dumps(action))
+            self.scope(*check,data=reviewed)
+            other = self.scope('collect',*flags,'--requirement','different')
+            self.scope(*check,data=other,code=1)
+            self.scope(*check,data=dict(reviewed,kit_snapshot='old'),code=1)
+            self.scope(*check,data=dict(reviewed,candidate='wrong'),code=1)
+            from lib.validation import digest
+            moved = dict(reviewed,meta=dict(reviewed['meta'],repo=str(self.base)))
+            moved['candidate'] = digest(dict(meta=moved['meta'],items=moved['items']))
+            self.scope(*check,data=moved,code=1)
+
     def test_branch_switch_during_action_check(self):
-        action = dict(action='pr', remote='origin', source='topic', target='dev',
-                      head=self.git('rev-parse','HEAD').strip().decode())
+        action = dict(action='push', remote='origin', source='topic', target='topic',
+                      head=self.git('rev-parse','HEAD').strip().decode(), frozen=self.freeze())
         result = cli('-c', """
 import sys
 sys.path.insert(0,sys.argv.pop(1))
-import review_scope
+import review_scope, io
+sys.stdin = io.StringIO(sys.argv.pop(1))
 plan = review_scope.delivery_plan
 def switch(*args):
     result = plan(*args)
@@ -164,7 +216,7 @@ def switch(*args):
     return result
 review_scope.delivery_plan = switch
 review_scope.main()
-""", ROOT/'tools', 'project', '--delivery', 'pr dev', '--check-action', json.dumps(action),
+""", ROOT/'tools', json.dumps(self.inventory), 'project', '--delivery', 'pr dev', '--check-action', json.dumps(action),
                      cwd=self.project, fail=True)
         self.assertIn(b'branch moved during inspection',result.stderr)
 
@@ -172,10 +224,12 @@ review_scope.main()
         head = self.git('rev-parse','HEAD').strip()
         if isinstance(head, bytes):
             head = head.decode()
-        action = dict(action='pr', remote='origin', source='topic', target='dev', head=head)
+        self.git('update-ref','refs/remotes/origin/topic',head)
+        action = dict(action='pr', remote='origin', source='topic', target='dev', head=head,
+                      frozen=self.freeze(head))
         def check(**changes):
-            return self.plan('pr dev', '--check-action', json.dumps({**action, **changes}),
-                             fail=bool(changes))
+            return self.scope('project','--delivery','pr dev','--check-action',json.dumps({**action, **changes}),
+                              data=self.inventory,code=int(bool(changes)))
         self.assertEqual(check()['delivery']['steps'][-1], 'pr')
         for name in ('merge', 'auto-merge', 'deploy'):
             check(action=name)
@@ -185,10 +239,11 @@ review_scope.main()
         check(remote='other')
         check(head='a'*40)
         check(auto_merge=True)
+        check(frozen=None)
         duplicate = '{"action":"merge",' + json.dumps(action)[1:]
         self.plan('pr dev', '--check-action', duplicate, fail=True)
         action.update(action='push', target='topic')
         check()
-        self.plan('commit', '--check-action', json.dumps(action), fail=True)
+        self.scope('project','--delivery','commit','--check-action',json.dumps(action),data=self.inventory,code=1)
         for text in ('CR 全部通过', '按建议修复并更新 PR', '提 CR 合并到 origin/dev'):
-            self.plan(text, '--check-action', json.dumps(action), fail=True)
+            self.scope('project','--delivery',text,'--check-action',json.dumps(action),data=self.inventory,code=1)

@@ -7,6 +7,20 @@ from tests.support import KitCase, ROOT, UP, MODE, LOCK, cli
 
 
 class ReviewProjectTests(KitCase):
+    def test_worktree_review_to_staged(self):
+        git = self.review_repo()
+        (self.project/'a').write_text('staged')
+        git('add','a')
+        (self.project/'a').write_text('final')
+        previous = self.scope('collect','--worktree','--requirement','R1')
+        flags = ('--target',previous['meta']['head'],'--worktree','--requirement','R1')
+        reviewed = self.scope('collect', *flags)
+        self.assertEqual(reviewed['meta']['requirements'],previous['meta']['requirements'])
+        self.assertEqual(reviewed['meta']['base'],previous['meta']['head'])
+        self.assertEqual(self.scope('staged', data=reviewed, code=1)['changed'], ['a'])
+        git('add','a')
+        self.assertTrue(self.scope('staged', data=reviewed)['matches'])
+
     def test_project_location(self):
         git = self.review_repo()
         sub = self.project/'nested dir'

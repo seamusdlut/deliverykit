@@ -12,7 +12,7 @@ import environment as env
 from upstream import snapshot
 from lib.validation import require, digest, unique
 from lib.git_ops import git, commit, paths, current_branch
-from lib.review.delivery import check_action, plan as delivery_plan
+from lib.review.delivery import freeze, check_action, plan as delivery_plan
 from lib.review.inventory import untracked_paths, workspace, identity, collect, binding
 from lib.review.verification import verify
 from lib.review.reuse import target_impact, delta, reuse, clean_checkout, validation
@@ -65,10 +65,22 @@ def project(args):
     report = dict(root=root, kit=str(env.ROOT), branch=branch, head=head,
                   staged=sorted(staged), unstaged=sorted(modified), untracked=sorted(untracked))
     if args.delivery is not None:
+        checking = args.freeze or args.check_action is not None
+        if checking:
+            action = None if args.freeze else json.loads(args.check_action, object_pairs_hook=unique)
+            if not args.freeze:
+                require(isinstance(action, dict) and 'frozen' in action, 'expected frozen delivery action')
+            inventory = json.load(sys.stdin, object_pairs_hook=unique)
+            require(isinstance(inventory, dict) and inventory.get('kit_snapshot') == snapshot(),
+                    'expected current collect inventory')
         report['delivery'] = delivery_plan(args.delivery, branch, head, args.remote, args.base_branch,
                                            args.remote_head)
-        if args.check_action is not None:
-            check_action(report['delivery'], json.loads(args.check_action, object_pairs_hook=unique), branch, head)
+        if checking:
+            plan = report['delivery']
+            plan['frozen'] = freeze(plan, inventory, branch, head, action)
+            if not args.freeze:
+                check_action(plan, action, branch, head)
+            require(inventory['kit_snapshot'] == snapshot(), 'kit changed during inspection')
             require(current_branch()==branch and commit('HEAD')==head, 'branch moved during inspection')
     print(json.dumps(report))
 
@@ -143,7 +155,9 @@ def main():
     p = argparse.ArgumentParser(parents=[options], allow_abbrev=False)
     p.add_argument('action', choices=['project','staged','options','collect','verify','delta','reuse',
                                       'compat','merge-check','prepare','draft','summary','validation','rules'])
-    p.add_argument('--check-action', action=Once, help='validate one proposed push or open PR (JSON)')
+    delivery = p.add_mutually_exclusive_group()
+    delivery.add_argument('--freeze', action='store_true', help='bind reviewed collect JSON from stdin')
+    delivery.add_argument('--check-action', action=Once, help='validate one proposed push or open PR (JSON)')
     p.add_argument('--delivery', action=Once, help='project only: preview one complete Git delivery instruction')
     p.add_argument('--base-branch', action=Once, help='verified project base for delivery preflight')
     p.add_argument('--remote', action=Once, help='verified project remote for delivery preflight')
@@ -175,7 +189,7 @@ def main():
         require(args.action=='project' and not args.root_only and args.merge_target is None,
                 'use project --delivery without --root-only or --merge-target')
     else:
-        require(args.check_action is None and args.remote is None and args.base_branch is None and args.remote_head is None,
+        require(not args.freeze and args.check_action is None and args.remote is None and args.base_branch is None and args.remote_head is None,
                 'delivery options require --delivery')
     if args.action in ('project','staged'):
         require(not explicit and args.options is None and not args.compat and args.remote_tip is None,

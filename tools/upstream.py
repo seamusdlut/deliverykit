@@ -125,7 +125,7 @@ def guide_sections():
         '生成清单', '核对回执', '轻量审核', '分组与核对', '合并树检查计划与报告', '有条件地复用旧证据', '批次清单'
     ], 'review guide headings changed')
     group, merge, reuse, batch = [h.start() for h in headings[-4:]]
-    return {'light': text[:group], 'standard': text[:merge], 'merge': text[merge:reuse],
+    return {'light': text[:group], 'groups': text[group:merge], 'standard': text[:merge], 'merge': text[merge:reuse],
             'reuse': text[reuse:batch], 'batch': text[batch:]}
 
 

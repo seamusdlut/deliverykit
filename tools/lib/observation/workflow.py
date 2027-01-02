@@ -261,12 +261,18 @@ def object_value(raw):
     return raw if isinstance(raw,dict) else {}
 
 
+def file_target(raw):
+    args = object_value(raw)
+    path = args.get('file_path',args.get('path'))
+    return path if isinstance(path,str) and path.strip() else None
+
+
 def call_step(name, raw):
     if name not in ('Read','read_file','Skill','skill','Bash','exec_command','shell_command','shell'):
         return
     args = object_value(raw)
     if name in ('Read','read_file'):
-        return document(args.get('file_path',args.get('path')))
+        return document(file_target(args))
     if name in ('Skill','skill'):
         return skill_step(args.get('skill'),'invoke')
     if name in ('Bash','exec_command','shell_command','shell'):

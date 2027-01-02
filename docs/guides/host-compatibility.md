@@ -39,6 +39,22 @@ UserMessage、CommandExecution 和 FileChange 按条目 ID 去重，短句统计
 
 WebSearch、WebFetch、Bash 分别计入 web_searches、web_fetches、shell_calls。按调用 ID 配对，activity.results 统计配对回执，unknown_results 表示有回执但无法确定成败，pending 表示没有收到回执。明确的 is_error=true 计失败。单条回执的 toolUseResult 还可识别 HTTP 4xx/5xx、非零退出码、中断、信号终止或进程未启动。错误只计一次。end_turn 表示本轮回复结束，不能证明工具全部成功或业务验收通过。
 
+Read（含 read_file）、Grep、Glob、TodoWrite、Skill 分别计入 read_calls、grep_calls、glob_calls、todo_calls、skill_calls。仅对已配对的原生单条回执读取外层布尔 success 和 isError。明确失败优先，成败冲突计入 coverage.conflicts。读取和写入从对象或 JSON 字符串中提取 file_path，缺省时取 path。读取或写入回执的 filePath 与请求目标不一致时不能确认成功。仅有匹配路径的补丁、创建结果或读取载荷时，分别以 matched_patch、matched_create、file_payload 记录来源，状态仍为 unknown。批量回复不得共用外层结果。
+
+Qoder CLI 原生失败按结构和固定诊断特征补充 not_started、host_mode、read_required、file_changed、parallel、validation。host_mode 仅表示没有整型退出码且首行出现特定 Bash 模式提示，不能据此断定权限不足或进程已启动。Qoder 原生压缩证据见下文。
+
+### 跨宿主证据覆盖
+
+observe 和 signals 的 coverage 分别计单会话和窗口内各会话之和。signals.summaries 也保留每个会话的 coverage。只输出计数和固定类别，不输出路径、命令、错误内容或工具原名。
+
+- sessions 是纳入统计的会话数，signals 中等于 in_window。sessions_with_user_input 按可识别输入计，在短句过滤前统计。sessions_with_gaps 和 event_gaps 只计会话聚合阶段的缺口，文件拒收、无时间戳和短句筛选另看外层字段。
+- tool_calls 等于 matched_results 加 pending。unknown_results 是已匹配结果中成败不明的子集。unmatched_results 是缺少有效调用 ID 或找不到调用的回执。unclassified_calls 是未映射到已知类别的调用。by_tool 按工具类别列出 calls 和 ok、failed、unknown、pending，零值可省略。sources 按判定来源计数。计算已知结果占比时用 (matched_results − unknown_results) / tool_calls，零分母表示无样本。
+- failure_layers 和 failure_kinds 仅针对已匹配的失败回执。retry_outcomes 以先前失败类别分组，统计相同工具和参数的下次调用结果。recoveries 单独关联同会话同路径失败后新发起的下一次写入，按失败类别和期间最近一次读取回执的状态分组。no_read 表示没有可配对的读取回执，不能推断没有读取。两组可重叠，不相加。
+- 同一路径连续收到写入失败回执，中间没有新发起的同目标写入时，额外失败计入 overlapping_write_failures。只把最近的失败关联到后续写入。恢复统计依赖宿主提供可匹配的路径和调用，不跨会话或窗口补配。
+
+- coverage.host_streaks 按同会话、同窗口内串行 Shell 回执统计。相同宿主或启动层原因连续失败两次起计一组 runs，第二次及以后与前一次比较命令，分别累加 same_command 或 cross_command。相邻指 Shell 调用顺序，中间可有读取等其他工具操作。用户输入、回合结束、新压缩边界、无匹配回执、Shell 调用 ID 无效、命令缺失和 Shell 并发均中断比较。
+- 连续失败后首个可比较且结束该组的 Shell 结果按 next_ok、next_other_failure、next_unknown 统计。中断或无后续结果时不补记。该结果可能属于其他任务，不证明恢复成功。原有 retry_reasons 仍按相同工具和完整参数统计，两种口径不可相加。诊断规则见[工具失败恢复](../../skills/delivery-mode/playbooks/investigate.md#工具失败恢复)，离线统计不触发重试或审批。
+
 ### 流程观测
 
 直接运行测试、构建、类型检查分别记录为 test、build、typecheck。帮助、版本、仅列举用例和缺少目标的定向调用不算执行。参数错误只采信开头的工具诊断。pnpm 的 test:targeted 包信息和 Node 定向脚本命令连续出现在开头时，允许紧随其后的首个非空行提供 [test:targeted] 用法标记。断言正文中的相同字样不改变测试结果分类。参数错误信号标 test_invocation_error，明确的获取错误前缀标 test_fetch_error，两者均不作测试断言失败。状态只描述命令回执，不能推出用例数量或业务验收。retry_reasons 按上一次失败输出的固定特征统计重试线索（参数、获取失败、环境、访问、暂时故障、断言、编译、未就绪或未知）。与是否改过文件分别统计，不据此认定盲目重试。
@@ -59,7 +75,11 @@ observe 在指定主日志内配对，signals 仅在每份日志的指定时间�
 **上下文压缩与重复读取**
 
 - 查看单会话的 `workflow.compactions` 或多会话的 `summaries[].workflow.compactions`。每个边界保留首个标记的 event、segment_before 和 segment_after。步骤的 segment 按调用发起顺序从 1 编号，跨段返回的结果仍与原调用配对。signals 仅对窗口内有时间的事件分段。段号仅在该会话的本次分析范围内有效。
-- `workflow.compaction_status` 为 observed 表示看到 Codex 压缩标记，not_observed 表示未看到，unsupported 表示暂不支持该宿主（Qoder）。无法据此断言会话没有压缩。按事件身份去重后，相邻的 compacted 与已完成的 ContextCompaction 按一对一归并，顺序不限，忽略不产生观测行的元数据。缺少共同标识时可能误合或漏合。摘要不计作输入，压缩不计作 KIT 调用。
+- `workflow.compaction_status` 为 observed 表示看到压缩边界，not_observed 表示支持识别但未看到边界，unsupported 表示当前格式缺乏支持证据。后两者都无法证明会话没有压缩。Codex 按事件身份去重后，相邻的 compacted 与已完成的 ContextCompaction 按一对一归并，顺序不限，忽略不产生观测行的元数据。缺少共同标识时可能误合或漏合。摘要不计作输入，压缩不计作 KIT 调用。
+- Qoder 仅在原生 CLI 窗口内看到系统 compact_boundary 或明确的 isCompactSummary 标记时声明支持。IDE、普通流和无格式证据的旧日志保留 unsupported。系统边界独立分段，trigger 只保留 auto、manual、unknown。用户角色摘要从输入和工具解析中排除，按 parentUuid 关联此前边界，仅输出 summary_event 序号。孤立摘要不推断边界。同标识重放去重，冲突保留首条并计数。
+- coverage.compaction 汇总 boundaries、触发方式、linked_summaries、orphan_summaries、conflicting_summaries、conflicting_boundaries 和 crossing_results（跨段返回的调用数）。只有满足 0 < post_tokens < pre_tokens 的整数对计入 token_pairs 及两项总量，其余计入 tokens_unavailable。分母为边界数，不能据此换算费用。
+- coverage.skill_repeats 按会话内技能汇总成功读取与调用，分别统计同段和跨段重复。coverage.files 按完全相同的非空路径比较最近一次读取回执与此次回执、最近一次写入发起与此次发起所在段。读取含未知、失败回执。same_recovery_* 和 cross_recovery_* 表示写入失败后有重复读取，按后续写入状态统计。identical_edits 和 changed_edits 比较同目标上一次编辑的工具和参数，identical_write_retries 则匹配此前同参数失败，两者可交叉。
+- coverage.write_context 按写入发起时的 initial（首段，含无边界会话）或 after（此后各段）、最近读取回执在 same 或 cross 段及其状态（none 表示缺回执）、同目标写入是否重叠（overlap 或 serial）分组。只计发起时有单一明确目标的调用，多文件变更仍计入 by_tool。coverage.shell_context 以同样阶段统计 Shell。只依据显式工具字段，不解析命令猜测读写。重复、先后或重叠都不能证明因果。
 - `workflow.skills[].segment_counts` 按段统计成功读取（read、upstream，批量逐项判断）。每段首次之后的成功读取计入 same_segment_reloads，先前段已成功读取的资源在新段首次成功读取计入 cross_segment_reloads。成功调用单列 invocation_segment_counts。选择、失败、跳过、未知和待回执不计入读取。跨段重复只表示观测顺序，无法证明压缩导致重读或造成浪费。
 
 **如何判断是否读取过技能**

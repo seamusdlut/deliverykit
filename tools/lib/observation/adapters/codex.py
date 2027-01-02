@@ -3,6 +3,13 @@ import re
 from urllib.parse import unquote, urlsplit
 
 
+from ..segments import Boundary
+
+
+def supports_compaction(event):
+    return True
+
+
 def is_subagent(source):
     return source == 'subagent' or (isinstance(source,dict) and 'subagent' in source)
 
@@ -88,14 +95,14 @@ def normalize(event):
         if category=='UserMessage':
             return user_rows(item['content'])
         if category=='ContextCompaction':
-            return [('compaction','item')]
+            return [('compaction',Boundary(representation='item'))]
         if category in ('Reasoning','AgentMessage'):
             return []
         if category in ('CommandExecution','FileChange'):
             return item_rows(item,True)
         return [('gap',)]
     if kind=='compacted':
-        return [('compaction','record')]
+        return [('compaction',Boundary(representation='record'))]
     if (kind in ('token_usage_record','world_state') or
             (kind=='event_msg' and typ in ('token_count','thread_settings_applied','raw_response_completed')) or
             (kind=='response_item' and typ in ('reasoning','message','additional_tools'))):

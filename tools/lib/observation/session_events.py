@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 import re
 import environment as env
-from . import sources, workflow
-from .activity import Activity
+from . import coverage, segments, sources, workflow
+from .activity import Activity, HostStreaks
 from .adapters import codex, qoder
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -234,17 +234,28 @@ def normalized(event):
         return [('gap',)]
 
 
+def valid_call_id(value):
+    # JSON booleans compare equal to integer keys in Python.
+    if isinstance(value,str):
+        return bool(value.strip())
+    if isinstance(value,tuple):
+        return len(value)==2 and value[0]=='item' and valid_call_id(value[1])
+    return type(value) is int and value!=0
+
+
 def aggregate(records, gaps=0, *, indices=None, labels=None, host=None):
     flow = workflow.Workflow(labels)
     if host is None and isinstance(records,list) and records:
         host = records[0].get('_host')
-    if host=='qoder':
-        flow.compaction_status = 'unsupported'
+    adapter = qoder if host=='qoder' else codex
     counts = Counter()
-    pending, completed, seen = {}, set(), set()
-    previous_marker = None
+    completed, seen = set(), set()
     end = 'unknown'
     evidence = Activity()
+    streaks = HostStreaks()
+    metrics = coverage.Coverage()
+    boundaries = segments.Boundaries(flow,metrics.data['compaction'],adapter.supports_compaction({}))
+    pending = metrics.calls
     activity = evidence.counts
     first = last = None
     for index,event in (enumerate(records,1) if indices is None else zip(indices,records)):
@@ -259,17 +270,24 @@ def aggregate(records, gaps=0, *, indices=None, labels=None, host=None):
         if when is not None:
             first = when if first is None else min(first,when)
             last = when if last is None else max(last,when)
+        if flow.compaction_status=='unsupported' and adapter.supports_compaction(event):
+            flow.compaction_status = 'not_observed'
         for row in normalized(event):
             kind = row[0]
-            if kind=='compaction':
-                # Pair consecutive alternate representations once, without reading summaries.
-                if previous_marker and previous_marker != row[1]:
-                    previous_marker = None
-                else:
-                    flow.compact(index)
-                    previous_marker = row[1]
+            prior_segment = flow.segment
+            if boundaries.consume(index,row):
+                if flow.segment!=prior_segment:
+                    streaks.reset()
                 continue
-            previous_marker = None
+            if kind in ('input','end'):
+                streaks.reset()
+            if kind=='call' and row[2]=='shell_calls' and not valid_call_id(row[1]):
+                streaks.reset()
+            if kind=='result' and not valid_call_id(row[1]):
+                streaks.reset()
+                metrics.data['unmatched_results'] += 1
+                gaps += 1
+                continue
             if kind in ('start','input'):
                 counts['inputs'] += int(kind == 'input')
                 end = 'unknown'
@@ -285,10 +303,17 @@ def aggregate(records, gaps=0, *, indices=None, labels=None, host=None):
                 counts['errors'] += 1
             elif kind == 'other':
                 counts['unclassified_items'] += 1
-            elif kind == 'call' and isinstance(row[1],(str,int,tuple)) and row[1]:
+            elif kind == 'call' and valid_call_id(row[1]):
                 if row[1] not in pending and row[1] not in completed:
                     counts[row[2]] += 1
-                    pending[row[1]] = row[2]
+                    args = row[4] if len(row)==5 else None
+                    target = workflow.file_target(args) if row[2] in ('read_calls','write_attempts') else None
+                    if len(row)==4 and row[2]=='write_attempts' and len(row[3])==1:
+                        target = row[3][0]
+                    target = target if isinstance(target,str) and target else None
+                    metrics.call(row[1],row[2],target,flow.segment)
+                    if row[2]=='shell_calls':
+                        streaks.start(row[1],args)
                     activity['calls'] += 1
                     if len(row)==5:
                         flow.call(index,row[1],row[3],row[4])
@@ -296,31 +321,48 @@ def aggregate(records, gaps=0, *, indices=None, labels=None, host=None):
                             evidence.call(index,row[1],row[2],row[3],row[4])
                 if len(row)==4 and row[2]=='write_attempts' and row[3] and row[1] not in completed:
                     evidence.record_targets(index,row[1],row[3])
-            elif kind == 'result' and isinstance(row[1],(str,int,tuple)) and row[1]:
+            elif kind == 'result':
                 call, success, output = row[1:]
                 if call in completed:
                     continue
                 completed.add(call)
-                key = pending.pop(call,None)
-                if key and event.get('_native_cli'):
-                    success = qoder.native_result(event,key,success)
-                    activity['results'] += 1
+                request = pending.get(call)
+                key = request.kind if request else None
+                reason = None
+                if key:
+                    result = (qoder.native_result(event,key,success,request.target,output) if event.get('_native_cli')
+                              else coverage.Result(success,'status' if success is not None else 'missing_status'))
+                    reason = metrics.result(call,result,output,flow.segment)
+                    if key=='shell_calls':
+                        streaks.finish(call,result,reason)
+                    success = result.success
+                if key and event.get("_native_cli"):
+                    activity["results"] += 1
                     if success is None:
                         activity['unknown_results'] += 1
                 flow.result(index,call,success,output)
-                evidence.result(call,key,success,output)
+                evidence.result(call,key,success,output,reason)
                 if not key:
+                    streaks.reset()
+                    metrics.data["unmatched_results"] += 1
                     gaps += 1
                 if key == 'write_attempts':
                     counts['write_ok' if success is True else 'write_failed' if success is False else 'write_unknown'] += 1
                 counts['errors'] += int(success is False)
             else:
                 gaps += 1
-    counts['write_unknown'] += sum(v == 'write_attempts' for v in pending.values())
+    counts['write_unknown'] += sum(v.kind == 'write_attempts' for v in pending.values())
     if first is not None and last > first:
         activity['event_span_seconds'] = (last-first).total_seconds()
+    metrics.data['host_streaks'] = streaks.counts
+    metrics.data['files'].update(evidence.edit_counts)
+    metrics.data['retry_outcomes'] = evidence.retry_outcomes
+    for reason in evidence.retry_causes.values():
+        metrics.data['retry_outcomes'][reason]['pending'] += 1
     workflow_report = flow.report()
-    return dict(activity=dict(activity), retries=evidence.report(), retry_reasons=dict(evidence.retry_reasons), repeat_context=evidence.repeat_context(workflow_report),
+    metrics.skills(workflow_report)
+    return dict(coverage=metrics.report(counts["inputs"],gaps),
+                activity=dict(activity), retries=evidence.report(), retry_reasons=dict(evidence.retry_reasons), repeat_context=evidence.repeat_context(workflow_report),
                 observed={k:v for k,v in counts.items() if v}, gaps=gaps, pending=len(pending),
                 end=end, workflow=workflow_report, scope='只计可识别事件，缺项不可判定')
 
@@ -416,7 +458,7 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
         ref = f'S{number}'
         stats = aggregate((e for _,_,e in timed),indices=(i for i,_,_ in timed),labels=labels,host=sid[0])
         summaries.append(dict(ref=ref,host=sid[0],events=len(timed),observed=stats['observed'],
-                              activity=stats['activity'],retries=stats['retries'], retry_reasons=stats['retry_reasons'],
+                              coverage=stats['coverage'],activity=stats['activity'],retries=stats['retries'], retry_reasons=stats['retry_reasons'],
                               repeat_context=stats['repeat_context'],pending=stats['pending'],gaps=stats['gaps'],
                               end=stats['end'],workflow=stats['workflow']))
         pool = []
@@ -461,6 +503,7 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
                   rejection_reasons=dict(rejections), duplicate=duplicate, conflicts=conflicts, gaps=gaps,
                   untimed=untimed, in_window=len(summaries), summaries=summaries,
                   hosts=dict(Counter(sid[0] for sid in accepted)),
+                  coverage=coverage.combine(s['coverage'] for s in summaries),
                   workflow=workflow.overview(summaries),signals=result if messages else '不可判定')
     if semantic:
         total = sum(map(len,pools))

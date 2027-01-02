@@ -117,6 +117,15 @@ flowchart TD
 
 `cr` 的主审可按[验证规则](../../skills/delivery-mode/playbooks/review-verification.md)运行已确认安全的本地检查。工作区的验证结果只证明实际测过的内容，未提交的修复不能算作 HEAD 已修复。
 
+## 交付预检
+
+`python3 -I -B "$KIT/tools/review_scope.py" project --delivery "commit push  pr"` 在 project 的工作区信息外返回 delivery。传入完整指令，语法和授权见[授权表](../../skills/delivery-mode/gates.md)。工具只读本地 Git，不执行步骤。每个交付参数只能传一次，重复或语法错误退出非零。成功解析仍须核对 blockers 和真实授权。
+
+- steps 按顺序列出去重后的动作。branch 是当前来源，destination 是推送目的，target 是 PR 目标或审核基准。显式直推时，target 与 destination 相同，按远端该分支旧值审核。分支用短名，支持字母、数字、下划线起始及其后的点、短横和斜杠，遵守 Git 引用规则。动作名为保留字。
+- 只有一个远端时自动选用，多远端用 --remote 指定已核实的远端。PR 末尾分支优先，其次为 --base-branch 传入的项目依据、仓库本地 Git 配置 deliverykit.baseBranch、所选远端的默认分支。用 --remote-head 传入已核实的远端默认分支短名，替代本地缓存，不覆盖项目约定。target_source 标明目标来源。remote_head_cache 仅供定位，不证明最新。指定 PR 目标也不能跳过来源保护检查。不得为了消除阻塞自行写配置。
+- published 和 target_tip 是本地远端跟踪引用的提交号，null 不证明远端分支不存在。ahead、behind 只比较当前 HEAD 和已知远端来源。推送前按[交付剧本](../../skills/delivery-mode/playbooks/delivery.md)另核远端、审核覆盖和全部待推历史。提交后重查，不能沿用提交前的计数。
+- blockers 包括 detached_head、missing_head、remote_unknown、base_unknown、remote_head_unknown、same_branch、destination_mismatch、explicit_destination_required 和 not_fast_forward。无首个提交时，审核清单和暂存检查缺少 HEAD，快捷交付暂停。先核实缺口，不截取链中部分动作执行。空列表仍须核对保护分支和平台限制。
+
 ## 交付时，哪些动作需要另行授权
 
 ```mermaid
@@ -128,12 +137,12 @@ flowchart TD
     E --> F["核对全部 PR 差异、待推历史、审核覆盖和部署兼容性"]
     F --> G{"授权、证据和候选仍有效？"}
     G -->|否| D
-    G -->|普通 Push| H["只交接，不代推"]
+    G -->|明确授权推送| H["仅推指定来源，核实远端提交号"]
     G -->|明确获准提 CR| I["推送来源分支，创建或复用 PR，保持打开"]
     A -->|预发| J["G4 另行确认环境、构建物和授权"]
     J --> K["只交接，部署状态和业务验收分别取证"]
 ```
 
-获准实施后，按 G2 优先单独提交已确认的方案，再改代码。方案检查点核对当期文档，交付前核对本批全部必需说明。`cr` 和 `cr-fix` 都不授权推送或创建 PR。只有当前指令或有效 Git 约定明确授权时，“提 CR 合并到 X”才允许推送来源分支并向 X 提 PR。直接推送目标分支、合并和自动合并各需单独授权。共享候选变化后需重新核实和授权。
+获准实施后，按 G2 优先单独提交已确认的方案，再改代码。方案检查点核对当期文档，交付前核对本批全部必需说明。`cr` 和 `cr-fix` 都不授权推送或创建 PR。只有当前指令或有效 Git 约定明确授权时，“提 CR 合并到 X”才允许推送来源分支并向 X 提 PR。连续交付指令如 `commit push pr` 按[快捷交付](../../skills/delivery-mode/playbooks/delivery.md#快捷交付)预检，省略 PR 目标时使用项目基准。直接推送目标分支、合并和自动合并各需单独授权。共享候选变化后需重新核实和授权。
 
 [授权表](../../skills/delivery-mode/gates.md)定义操作边界。[复盘](../../README.md#从复盘到修复)由你另行调用 `automate-delivery`，不会在交付后自动运行。

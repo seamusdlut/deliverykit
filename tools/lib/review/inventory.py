@@ -8,7 +8,7 @@ import subprocess
 
 import environment as env
 from lib.validation import require, digest
-from lib.git_ops import git, commit, paths
+from lib.git_ops import git, commit, paths, current_branch
 from lib.diff import lines, ranges
 
 
@@ -234,7 +234,7 @@ def identity(args):
             candidate_spec = tree_hashes(head,lambda path:str(path) in names,sorted(names))
             require(candidate_spec.keys()==names,'missing candidate specification')
     info = dict(version=7, candidate_spec=candidate_spec, repo=os.getcwd(), head=head, tree=git('rev-parse',head+'^{tree}').decode().strip(),
-                branch=os.fsdecode(git('rev-parse','--abbrev-ref','HEAD').rstrip()),
+                branch=current_branch() or 'HEAD',
                 spec=spec, target_ref=args.target, source_ref=args.source, requirements=sorted(args.requirement))
     scope = acceptance(args)
     if scope is not None:

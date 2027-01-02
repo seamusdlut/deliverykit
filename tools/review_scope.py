@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import environment as env
 from upstream import snapshot
 from lib.validation import require, digest, unique
-from lib.git_ops import git, commit, paths
+from lib.git_ops import git, commit, paths, current_branch
+from lib.review.delivery import plan as delivery_plan
 from lib.review.inventory import untracked_paths, workspace, identity, collect, binding
 from lib.review.verification import verify
 from lib.review.reuse import target_impact, delta, reuse, clean_checkout, validation
@@ -31,9 +32,9 @@ def merge_target(name, head):
                 ahead=ahead, behind=behind)
 
 
-def project(root_only, target=None):
+def project(args):
     root = os.fsdecode(git('rev-parse', '--show-toplevel').removesuffix(b'\n'))
-    if root_only:
+    if args.root_only:
         print(root)
         return
     os.chdir(root)  # Only this child process changes directories.
@@ -43,13 +44,10 @@ def project(root_only, target=None):
         if error.returncode != 1:
             raise
         head = None  # A newly initialized branch has no commit yet.
-    try:
-        branch = os.fsdecode(git('symbolic-ref', '-q', '--short', 'HEAD').removesuffix(b'\n'))
-    except subprocess.CalledProcessError as error:
-        if error.returncode != 1 or not head:
-            raise
-        branch = None
+    branch = current_branch()
+    require(branch or head, 'missing branch and HEAD')
 
+    target = args.merge_target
     if target is not None:
         require(head and target.strip(), 'merge inspection requires HEAD and target')
         print(json.dumps(dict(root=root, branch=branch, head=head, target=merge_target(target, head))))
@@ -64,8 +62,12 @@ def project(root_only, target=None):
     intent = cached('--ita-visible-in-index') - staged
     untracked = untracked_paths()
     modified = intent.union(workspace(head, status_only=True))
-    print(json.dumps(dict(root=root, kit=str(env.ROOT), branch=branch, head=head,
-                          staged=sorted(staged), unstaged=sorted(modified), untracked=sorted(untracked))))
+    report = dict(root=root, kit=str(env.ROOT), branch=branch, head=head,
+                  staged=sorted(staged), unstaged=sorted(modified), untracked=sorted(untracked))
+    if args.delivery is not None:
+        report['delivery'] = delivery_plan(args.delivery, branch, head, args.remote, args.base_branch,
+                                           args.remote_head)
+    print(json.dumps(report))
 
 
 def index_delta(base):
@@ -91,7 +93,7 @@ def staged(previous):
     expected = {item['path']:item['after'] for item in items if 'path' in item}
     def checked_index():
         require(commit('HEAD')==meta['head'] and commit(meta['target_ref'])==meta['target']
-                and os.fsdecode(git('rev-parse','--abbrev-ref','HEAD').rstrip())==meta['branch'],
+                and (current_branch() or 'HEAD')==meta['branch'],
                 'review branch, HEAD or target changed')
         require(git('merge-base','--all',meta['target'],meta['head']).decode().split()==[meta['base']],
                 'review base changed')
@@ -126,11 +128,22 @@ def scope_parser():
     return p
 
 
+class Once(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            parser.error(f'duplicate {option_string}')
+        setattr(namespace, self.dest, values)
+
+
 def main():
     options = scope_parser()
     p = argparse.ArgumentParser(parents=[options], allow_abbrev=False)
     p.add_argument('action', choices=['project','staged','options','collect','verify','delta','reuse',
                                       'compat','merge-check','prepare','draft','summary','validation','rules'])
+    p.add_argument('--delivery', action=Once, help='project only: preview one complete Git delivery instruction')
+    p.add_argument('--base-branch', action=Once, help='verified project base for delivery preflight')
+    p.add_argument('--remote', action=Once, help='verified project remote for delivery preflight')
+    p.add_argument('--remote-head', action=Once, help='verified remote default branch name')
     p.add_argument('--merge-target')
     p.add_argument('--root-only', action='store_true')
     p.add_argument('--options', help='JSON returned by options, instead of individual scope flags')
@@ -154,11 +167,17 @@ def main():
     explicit = any(getattr(args,k)!=v for k,v in defaults.items())
     require(not args.root_only or args.action=='project', '--root-only requires project')
     require(args.merge_target is None or (args.action=='project' and not args.root_only), 'use project --merge-target')
+    if args.delivery is not None:
+        require(args.action=='project' and not args.root_only and args.merge_target is None,
+                'use project --delivery without --root-only or --merge-target')
+    else:
+        require(args.remote is None and args.base_branch is None and args.remote_head is None,
+                'delivery options require --delivery')
     if args.action in ('project','staged'):
         require(not explicit and args.options is None and not args.compat and args.remote_tip is None,
                 'unexpected scope flags')
         if args.action=='project':
-            return project(args.root_only, args.merge_target)
+            return project(args)
         version = snapshot()
         result = staged(json.load(sys.stdin,object_pairs_hook=unique))
         require(version==snapshot(), 'kit changed during staging check')

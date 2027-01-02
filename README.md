@@ -73,6 +73,22 @@ DeliveryKit 以 [pstack](https://github.com/backnotprop/pstack) 的工程理念�
 - `cr-fix` 只修已证实、值得修且在授权范围内的问题，可修改必要测试和文档，也可按项目规范做本地检查点提交。遇到新业务取舍时暂停相关修改。
 - 普通指令按审核深度委派只读审核，可明确要求不派工。四条指令均不授权推送、创建 PR、合并或部署。“提 CR 合并到 develop”是单独的交付请求，受项目 Git 约定和[授权表](skills/delivery-mode/gates.md)约束。
 
+### 一句话提交、推送和提 PR
+
+新会话输入 `$delivery-mode commit push pr`（Qoder 用 `/delivery-mode commit push pr`）。本会话启用后可直接用短指令，连续空格也可以。
+
+| 指令 | 本次操作 |
+|---|---|
+| `commit` | 仅提交本任务改动 |
+| `push` | 仅推当前分支已有提交 |
+| `commit-push` 或 `commit push` | 提交并推送当前分支 |
+| `commit-push main` | 当前分支为 main 时明确授权直推 main |
+| `pr` 或 `commit push pr` | 按需提交、推送来源，向当前项目基准分支提 PR |
+| `commit push pr develop` | 同上，明确以 develop 为 PR 目标 |
+| `push pr` | 仅用已有提交推送并提 PR |
+
+例如在 feature/order 上输入 `commit push  pr`，项目基准为 develop 时，只推 feature/order，PR 目标为 develop。未约定基准时核实远端默认分支。若当前就在目标分支上，整条暂停。重复请求复用已完成的步骤和打开的 PR，不自动合并。详见[交付预检](docs/guides/playbooks.md#交付预检)和[授权边界](skills/delivery-mode/gates.md)。
+
 ### 分批交付
 
 已明确本次只做 B1 时，直接用 `cr` 或 `cr-fix` 即可。**批次限定验收和修复范围，实际变更仍全部检查。** 例如，B1 只承诺金额计算，B2 才做页面展示。B1 审核不会把缺少新页面当成缺陷，但仍会检查改动是否破坏旧页面。

@@ -294,7 +294,7 @@ def aggregate(records, gaps=0, *, indices=None, labels=None):
                     if success is None:
                         activity['unknown_results'] += 1
                 flow.result(index,call,success,output)
-                evidence.result(call,key,success)
+                evidence.result(call,key,success,output)
                 if not key:
                     gaps += 1
                 if key == 'write_attempts':
@@ -306,7 +306,7 @@ def aggregate(records, gaps=0, *, indices=None, labels=None):
     if first is not None and last > first:
         activity['event_span_seconds'] = (last-first).total_seconds()
     workflow_report = flow.report()
-    return dict(activity=dict(activity), retries=evidence.report(), repeat_context=evidence.repeat_context(workflow_report),
+    return dict(activity=dict(activity), retries=evidence.report(), retry_reasons=dict(evidence.retry_reasons), repeat_context=evidence.repeat_context(workflow_report),
                 observed={k:v for k,v in counts.items() if v}, gaps=gaps, pending=len(pending),
                 end=end, workflow=workflow_report, scope='只计可识别事件，缺项不可判定')
 
@@ -402,7 +402,7 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
         ref = f'S{number}'
         stats = aggregate((e for _,_,e in timed),indices=(i for i,_,_ in timed),labels=labels)
         summaries.append(dict(ref=ref,host=sid[0],events=len(timed),observed=stats['observed'],
-                              activity=stats['activity'],retries=stats['retries'],
+                              activity=stats['activity'],retries=stats['retries'], retry_reasons=stats['retry_reasons'],
                               repeat_context=stats['repeat_context'],pending=stats['pending'],gaps=stats['gaps'],
                               end=stats['end'],workflow=stats['workflow']))
         pool = []

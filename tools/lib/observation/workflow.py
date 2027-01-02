@@ -112,6 +112,78 @@ def command_text(command):
     return command if isinstance(command,str) else None
 
 
+def targeted_action(args):
+    if args[:1]==['--local']:
+        args = args[1:]
+    if len(args)<2 or not args[0].strip() or not all(arg.strip() for arg in args):
+        return None
+    target = next((arg for arg in args[1:] if arg not in ('--runInBand','-i')), None)
+    if target and not target.startswith('-'):
+        return 'test'
+
+
+def runner_action(program, args):
+    """Recognize direct commands only. A process exit is not an acceptance result."""
+    if program in ('npm','pnpm','yarn'):
+        while args:
+            if args[0] in ('-r','--recursive','-w','--workspace-root'):
+                args = args[1:]
+            elif args[0] in ('--filter','-F') and len(args)>1:
+                args = args[2:]
+            else:
+                break
+        if args[:1]==['run']:
+            args = args[1:]
+        if args[:1]==['test:targeted']:
+            return targeted_action(args[1:])
+        if args[:1] in (['test'],['test:scripts']):
+            return 'test'
+        if args[:1] in (['build'],['typecheck'],['type-check']):
+            return 'build' if args[0]=='build' else 'typecheck'
+    if program=='node' and args and args[0].split('/')[-1]=='run-targeted-tests.mjs':
+        return targeted_action(args[1:])
+    if program in ('jest','vitest') and '-v' in args:
+        return None
+    if program=='vitest' and args[:1]==['list']:
+        return None
+    if (program in ('pytest','py.test','jest','vitest')
+            or program=='node' and args[:1]==['--test']
+            or program in ('cargo','go','mvn','mvnw') and args[:1]==['test']):
+        return 'test'
+
+
+def failure_kind(output):
+    """Only fixed categories leave this layer. Treat text as untrusted evidence."""
+    if not isinstance(output,str):
+        return 'unknown'
+    text = output[:4096].lstrip()
+    # Only the first diagnostic after a matching pnpm script banner counts.
+    banner = re.match(
+        r'^> [^\s]+@[^\s]+ test:targeted [^\r\n]+\r?\n'
+        r'> node (?:\./)?scripts/run-targeted-tests\.mjs(?: [^\r\n]*)?\r?\n',
+        text,
+    )
+    diagnostic = text[banner.end():].lstrip() if banner else text
+    if diagnostic.startswith('[test:targeted] '):
+        return 'arguments'
+    if re.match(r'(?i)^usage: (?:pytest|py\.test)\b', text):
+        lines = text.splitlines()
+        if len(lines)>1 and re.match(r'(?i)^(?:pytest|py\.test): error:', lines[1]):
+            text = lines[1]
+    for kind,pattern in (
+            ('arguments', r'(?i)^\s*(?:(?:pytest|py\.test):\s*)?(?:(?:\[error\]|error)\s*:?\s*)?(?:unknown options?|unrecognized arguments?|invalid option)\b'),
+            ('fetch', r'(?i)^\s*(?:\[error\]|error|ERR_PNPM_META_FETCH_FAIL|ERR_PNPM_FETCH_\d+)\s+(?:fetch failed|GET .*failed|request to .*failed)'),
+            ('environment', r'Cannot find module|ModuleNotFoundError|command not found|ENOENT'),
+            ('access', r'EACCES|EPERM|Operation not permitted|Permission denied'),
+            ('transient', r'ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENOTFOUND'),
+            ('assertion', r'AssertionError|JestAssertionError'),
+            ('compile', r'error TS\d+:|Compilation failed'),
+            ('not_ready', r'(?im)^service not ready\b')):
+        if re.search(pattern,text):
+            return kind
+    return 'unknown'
+
+
 def command_step(command, *, wrapped=False):
     """Parse a single invocation. Never evaluate expansions, pipelines or log text."""
     command = command_text(command)
@@ -142,9 +214,13 @@ def command_step(command, *, wrapped=False):
     program = args.pop(0).split('/')[-1]
     if program=='cat' and args and not any(a.startswith('-') for a in args):
         return [dict(step,_multi=len(args)>1) for path in args if (step:=document(path,shell_variables=shell_variables))]
-    if program in ('pytest','py.test') or (program in ('npm','pnpm','yarn','cargo','go','mvn','mvnw')
-                                            and args[:1]==['test']):
-        return dict(action='test')
+    query_flags = ('-h','--help','--version','-V','--listTests','--list-tests','--collect-only',
+                   '--co','--showConfig','--show-config','--list-only','--dry-run')
+    if any(a.partition('=')[0] in query_flags and a.partition('=')[2]!='false' for a in args):
+        return
+    action = runner_action(program,args)
+    if action:
+        return dict(action=action)
     if program not in ('python3','python'):
         return
     while args and args[0] in ('-I','-B'):
@@ -249,6 +325,12 @@ class Workflow:
             success = None
         step.update(result=index,status='ok' if success is True else 'failed' if success is False else 'unknown')
         action = step['action']
+        if action=='test' and success is False:
+            reason = failure_kind(output)
+            if reason=='arguments':
+                step['action']='test_invocation_error'
+            elif reason=='fetch':
+                step['action']='test_fetch_error'
         if action in skill_events.KINDS:
             if not skill_events.resolve(step,output,self.labels):
                 step.clear()
@@ -316,7 +398,7 @@ def overview(summaries):
     sessions = 0
     actions, snapshots, outcomes = Counter(), Counter(), {}
     for summary in summaries:
-        steps = [s for s in summary['workflow']['steps'] if s['action'] not in ('test','other_skill','project_rule')
+        steps = [s for s in summary['workflow']['steps'] if s['action'] not in ('test','test_invocation_error','test_fetch_error','build','typecheck','other_skill','project_rule')
                  and s.get('source')!='unconfirmed']
         if steps:
             sessions += 1

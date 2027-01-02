@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from .workflow import command_text, object_value
+from .workflow import command_text, object_value, failure_kind
 
 
 def setup_command(cmd):
@@ -22,6 +22,7 @@ class Activity:
         self.failures = {}
         self.writes = self.setups = 0
         self.retries = defaultdict(Counter)
+        self.retry_reasons = Counter()
 
     def record_targets(self, index, ident, names):
         # A completion can extend the target list already reported at start.
@@ -47,13 +48,14 @@ class Activity:
         group = None
         if previous is not None:
             self.counts['retries_after_failure'] += 1
+            self.retry_reasons[previous[2]] += 1
             wrote = self.writes > previous[0]
             prepared = self.setups > previous[1]
             group = {(True,True):'after_both', (True,False):'after_write',
                      (False,True):'after_setup', (False,False):'unverified'}[wrote,prepared]
         self.pending[ident] = (fingerprint,group,setup)
 
-    def result(self, ident, kind, success):
+    def result(self, ident, kind, success, output=None):
         if success is True and kind == 'write_attempts':
             self.writes += 1
         info = self.pending.pop(ident,None)
@@ -65,7 +67,7 @@ class Activity:
         if group:
             self.retries[group][{True:'ok',False:'failed',None:'unknown'}[success]] += 1
         if success is False:
-            self.failures[fingerprint] = self.writes,self.setups
+            self.failures[fingerprint] = self.writes,self.setups,failure_kind(output)
 
     def repeat_context(self, workflow):
         from bisect import bisect_left

@@ -41,6 +41,23 @@ def user_rows(content):
     return ([('input','\n'.join(texts))] if texts or skills else [('gap',)]) + skills
 
 
+EXIT_HEADER = re.compile(r'(?:Chunk ID: [^\n]*\n)?Wall time: [^\n]*\nProcess exited with code (\d+)\n'
+                         r'(?:Original token count: \d+\n)?Output:\n')
+
+
+def interrupted(event):
+    item = completed_item(event) or event.get('item',{})
+    if isinstance(item,dict) and item.get('type') in ('CommandExecution','command_execution'):
+        code = item.get('exit_code')
+    else:
+        value = event.get('payload',{}).get('output')
+        if isinstance(value,str):
+            match = EXIT_HEADER.match(value)
+            return bool(match and match[1]=='130')
+        code = value.get('exit_code') if isinstance(value,dict) else None
+    return type(code) is int and code==130
+
+
 def output(event):
     value = event.get('payload',{}).get('output')
     if isinstance(value,dict):
@@ -50,8 +67,7 @@ def output(event):
             success = code==0 and success is not False
         return success, value.get('stdout',value.get('output',value))
     if isinstance(value,str):
-        match = re.match(r'(?:Chunk ID: [^\n]*\n)?Wall time: [^\n]*\nProcess exited with code (\d+)\n'
-                         r'(?:Original token count: \d+\n)?Output:\n',value)
+        match = EXIT_HEADER.match(value)
         if match:
             return match[1]=='0', value[match.end():]
     return None, value

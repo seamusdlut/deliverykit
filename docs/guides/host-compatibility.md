@@ -55,7 +55,15 @@ observe 和 signals 的 coverage 分别计单会话和窗口内各会话之和�
 - coverage.host_streaks 按同会话、同窗口内串行 Shell 回执统计。相同宿主或启动层原因连续失败两次起计一组 runs，第二次及以后与前一次比较命令，分别累加 same_command 或 cross_command。相邻指 Shell 调用顺序，中间可有读取等其他工具操作。用户输入、回合结束、新压缩边界、无匹配回执、Shell 调用 ID 无效、命令缺失和 Shell 并发均中断比较。
 - 连续失败后首个可比较且结束该组的 Shell 结果按 next_ok、next_other_failure、next_unknown 统计。中断或无后续结果时不补记。该结果可能属于其他任务，不证明恢复成功。原有 retry_reasons 仍按相同工具和完整参数统计，两种口径不可相加。诊断规则见[工具失败恢复](../../skills/delivery-mode/playbooks/investigate.md#工具失败恢复)，离线统计不触发重试或审批。
 
+### 重复写入与短句归因
+
+- `activity.repeat_write_targets` 以写入调用为单位，分母取同一会话的 `observed.write_attempts`。统计发起时可识别的路径和 Codex FileChange 完成回执补充的路径。任一路径曾由另一调用写入时计一次，多目标调用不重复计数。它表示尝试，包含失败。
+- `coverage.files.same_segment_writes` 与 `cross_segment_writes` 只看发起时单一可识别目标的相邻写入。两者相加得到这部分重复写入，分母是 `coverage.write_context` 各组 calls 之和。多目标回执可能只进入上一口径，禁止跨口径求和或拿差额推断返工。
+- “我的意思是”单独出现记补充说明，直接指出对方误解时记明确纠正，自述、疑问和假设不计。结果未生效是反馈线索，承诺后反馈还要求同句提及先前完成声明。假设失败场景不能证明发生故障。认定错误交付仍须在授权内核对原要求、对应承诺、候选和实际结果，不能凭标签自动判定。
+
 ### 流程观测
+
+测试步骤的 `status` 保留工具状态。跨会话 `test_outcomes` 按每步 `test_outcome` 汇总。passed 表示命令成功，assertion_failed、compile_failed、invocation_error、fetch_error 分别表示断言、编译、调用、获取失败线索。Codex 结构化退出码或标准回执头中的 130、Qoder 单条匹配回执的 130、SIGINT 或明确中断标志记 interrupted，中断发起者未证。其余无法归因或缺回执记 unknown。数量按命令步骤计算，不能替代用例数、覆盖率或候选验收。
 
 直接运行测试、构建、类型检查分别记录为 test、build、typecheck。帮助、版本、仅列举用例和缺少目标的定向调用不算执行。参数错误只采信开头的工具诊断。pnpm 的 test:targeted 包信息和 Node 定向脚本命令连续出现在开头时，允许紧随其后的首个非空行提供 [test:targeted] 用法标记。断言正文中的相同字样不改变测试结果分类。参数错误信号标 test_invocation_error，明确的获取错误前缀标 test_fetch_error，两者均不作测试断言失败。状态只描述命令回执，不能推出用例数量或业务验收。retry_reasons 按上一次失败输出的固定特征统计重试线索（参数、获取失败、环境、访问、暂时故障、断言、编译、未就绪或未知）。与是否改过文件分别统计，不据此认定盲目重试。
 

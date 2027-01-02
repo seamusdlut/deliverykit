@@ -119,6 +119,9 @@ flowchart TD
 
 ## 交付预检
 
+`--check-action` 接受一个 JSON 参数，例如 `{"action":"pr","remote":"origin","source":"topic","target":"dev","head":"完整提交号"}`。从实际拟执行的操作取值。推送时 action 为 push，target 必须是获准的同名来源分支。pr 的 target 是审核目标。阻塞、提交变化、未知字段、自动合并和合并动作均拒绝。该离线检查只核对参数，不拦截外部工具，也不证明用户已授权、推送已成功或审批已完成。
+
+
 `python3 -I -B "$KIT/tools/review_scope.py" project --delivery "commit push  pr"` 在 project 的工作区信息外返回 delivery。传入完整指令，语法和授权见[授权表](../../skills/delivery-mode/gates.md)。工具只读本地 Git，不执行步骤。每个交付参数只能传一次，重复或语法错误退出非零。成功解析仍须核对 blockers 和真实授权。
 
 - steps 按顺序列出去重后的动作。branch 是当前来源，destination 是推送目的，target 是 PR 目标或审核基准。显式直推时，target 与 destination 相同，按远端该分支旧值审核。分支用短名，支持字母、数字、下划线起始及其后的点、短横和斜杠，遵守 Git 引用规则。动作名为保留字。

@@ -130,6 +130,9 @@ class Activity:
                    for i in review['receipts']}
         for step in workflow['steps']:
             if step['action']=='test' and 'result' in step:
+                if step.get('test_outcome')=='interrupted':
+                    markers[step['result']] = 'unknown_test_result'
+                    continue
                 markers[step['result']] = {'failed':'after_failed_test','ok':'after_passed_test'}.get(
                     step['status'],'unknown_test_result')
         ordered = sorted(markers)

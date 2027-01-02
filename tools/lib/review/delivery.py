@@ -125,3 +125,13 @@ def plan(text, branch, head, remote=None, base=None, remote_head=None):
         if behind:
             blockers.append('not_fast_forward')
     return result
+
+
+def check_action(plan, action, branch, head):
+    """Check the proposed shared step against a fresh preflight, without executing it."""
+    require(not plan['blockers'] and isinstance(action, dict), 'blocked or invalid delivery action')
+    name = action.get('action')
+    require(name in ('push', 'pr') and name in plan['steps'], 'action outside delivery plan')
+    target = plan['destination'] if name == 'push' else plan['target']
+    expected = dict(action=name, remote=plan['remote'], source=branch, target=target, head=head)
+    require(action == expected, 'delivery action or candidate mismatch')

@@ -93,3 +93,31 @@ class Delivery(TestCase):
                 w.call(1, 1, 'shell', {'cmd': 'pnpm test:targeted api x'})
                 w.result(2, 1, False, prefix + marker)
                 self.assertEqual(w.report()['steps'][0]['action'], 'test')
+
+    def test_runner_diagnostics_take_priority_over_later_assertions(self):
+        for cmd,output,expected in [
+            ('pytest', 'E       AssertionError: bad', 'assertion_failed'),
+            ('mvn test', 'java.lang.AssertionError: bad', 'assertion_failed'),
+            ('pnpm test', '[ERROR] fetch failed\nAssertionError: stale', 'fetch_error'),
+            ('pnpm test', '[test:targeted] missing target\nAssertionError: stale', 'invocation_error'),
+        ]:
+            with self.subTest(output=output):
+                w = Workflow()
+                w.call(1,1,'shell',{'cmd':cmd})
+                w.result(2,1,False,output)
+                self.assertEqual(w.report()['steps'][0]['test_outcome'],expected)
+
+    def test_jest_diagnostics_and_wrapped_fetch(self):
+        banner = '> pkg@1 test:targeted /repo\n> node scripts/run-targeted-tests.mjs api x\n\n'
+        for output,expected in [
+            (banner+'[ERROR] fetch failed','fetch_error'),
+            ('● Unrecognized CLI Parameter:\n\n  Unrecognized option "bad".','invocation_error'),
+            ('FAIL a.spec.ts\n  expect(received).toBe(expected)\n  Expected: 1\n  Received: 2','assertion_failed'),
+            ('FAIL a.spec.ts\n  Expected: "AssertionError"', 'unknown'),
+            ('AssertionError: Cannot find module','assertion_failed'),
+            ('FAIL a.spec.ts\n  ● Test suite failed to run\n  Cannot find module','unknown'),
+        ]:
+            w=Workflow()
+            w.call(1,1,'shell',{'cmd':'pnpm test:targeted api x'})
+            w.result(2,1,False,output)
+            self.assertEqual(w.report()['steps'][0]['test_outcome'],expected,output)

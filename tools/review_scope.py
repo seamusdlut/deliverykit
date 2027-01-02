@@ -12,7 +12,7 @@ import environment as env
 from upstream import snapshot
 from lib.validation import require, digest, unique
 from lib.git_ops import git, commit, paths, current_branch
-from lib.review.delivery import plan as delivery_plan
+from lib.review.delivery import check_action, plan as delivery_plan
 from lib.review.inventory import untracked_paths, workspace, identity, collect, binding
 from lib.review.verification import verify
 from lib.review.reuse import target_impact, delta, reuse, clean_checkout, validation
@@ -67,6 +67,9 @@ def project(args):
     if args.delivery is not None:
         report['delivery'] = delivery_plan(args.delivery, branch, head, args.remote, args.base_branch,
                                            args.remote_head)
+        if args.check_action is not None:
+            check_action(report['delivery'], json.loads(args.check_action, object_pairs_hook=unique), branch, head)
+            require(current_branch()==branch and commit('HEAD')==head, 'branch moved during inspection')
     print(json.dumps(report))
 
 
@@ -140,6 +143,7 @@ def main():
     p = argparse.ArgumentParser(parents=[options], allow_abbrev=False)
     p.add_argument('action', choices=['project','staged','options','collect','verify','delta','reuse',
                                       'compat','merge-check','prepare','draft','summary','validation','rules'])
+    p.add_argument('--check-action', action=Once, help='validate one proposed push or open PR (JSON)')
     p.add_argument('--delivery', action=Once, help='project only: preview one complete Git delivery instruction')
     p.add_argument('--base-branch', action=Once, help='verified project base for delivery preflight')
     p.add_argument('--remote', action=Once, help='verified project remote for delivery preflight')
@@ -171,7 +175,7 @@ def main():
         require(args.action=='project' and not args.root_only and args.merge_target is None,
                 'use project --delivery without --root-only or --merge-target')
     else:
-        require(args.remote is None and args.base_branch is None and args.remote_head is None,
+        require(args.check_action is None and args.remote is None and args.base_branch is None and args.remote_head is None,
                 'delivery options require --delivery')
     if args.action in ('project','staged'):
         require(not explicit and args.options is None and not args.compat and args.remote_tip is None,

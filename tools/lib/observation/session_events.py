@@ -26,7 +26,9 @@ SIGNALS = {
     '结果未生效': r'(?:还是|仍然|依然).{0,12}(?:失败|报错|不生效|没生效|不行)|没有生效',
     '范围含混': '范围不清|说不清|不确定范围',
     '验收依据': '验收标准|验收依据|如何验收|怎么验收',
-    '明确纠正': '你误解了|我的意思是|理解错了|不对，',
+    '明确纠正': r'^(?:你(?:误解了|理解错了)|(?:理解错了|不对)(?=[，,！!。；;\s]|$))',
+    '补充说明': '我的意思是|补充一下|进一步说明',
+    '承诺后反馈': r'你(?:刚才|之前)?(?:说|表示|回复)(?:(?!等到|如果|还没|没有|尚未).){0,12}(?:已(?:经)?(?:修复|完成|解决)|修好了)',
 }
 
 
@@ -34,7 +36,20 @@ ADOPT = re.compile(r'按(?:照)?(?:你的?)?(?:专业)?建议(?:进行)?(?:处�
 
 
 def intent_labels(text):
-    labels = {label for label,pattern in SIGNALS.items() if re.search(pattern,text)}
+    labels = set()
+    for sentence in re.split(r'(?<=[。！；;\n!?？])',text):
+        sentence = sentence.strip()
+        factual = re.split(r'如果|假如|假设|(?<!主)要是|万一',sentence,maxsplit=1)[0]
+        found = {label for label,pattern in SIGNALS.items()
+                 if re.search(pattern,factual if label in ('结果未生效','承诺后反馈') else sentence)}
+        first = re.split(r'[，,]',sentence,maxsplit=1)[0].rstrip()
+        if first.endswith(('吗','么','？','?')):
+            found.discard('明确纠正')
+        if '结果未生效' not in found:
+            found.discard('承诺后反馈')
+        labels.update(found)
+    if '明确纠正' in labels:
+        labels.discard('补充说明')
     for match in ADOPT.finditer(text):
         prefix = text[:match.start()].rstrip()
         if prefix.endswith(('不','别','不要','不用','无需','能否','是否','要不要')):
@@ -331,7 +346,9 @@ def aggregate(records, gaps=0, *, indices=None, labels=None, host=None):
                 reason = None
                 if key:
                     result = (qoder.native_result(event,key,success,request.target,output) if event.get('_native_cli')
-                              else coverage.Result(success,'status' if success is not None else 'missing_status'))
+                              else coverage.Result(success,'status' if success is not None else 'missing_status',
+                                   'interrupted' if adapter is codex and key=='shell_calls'
+                                   and codex.interrupted(event) else ''))
                     reason = metrics.result(call,result,output,flow.segment)
                     if key=='shell_calls':
                         streaks.finish(call,result,reason)
@@ -340,7 +357,7 @@ def aggregate(records, gaps=0, *, indices=None, labels=None, host=None):
                     activity["results"] += 1
                     if success is None:
                         activity['unknown_results'] += 1
-                flow.result(index,call,success,output)
+                flow.result(index,call,success,output,reason=reason)
                 evidence.result(call,key,success,output,reason)
                 if not key:
                     streaks.reset()
@@ -505,6 +522,8 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
                   hosts=dict(Counter(sid[0] for sid in accepted)),
                   coverage=coverage.combine(s['coverage'] for s in summaries),
                   workflow=workflow.overview(summaries),signals=result if messages else '不可判定')
+    report['test_outcomes'] = Counter(step['test_outcome'] for summary in summaries
+                                      for step in summary['workflow']['steps'] if 'test_outcome' in step)
     if semantic:
         total = sum(map(len,pools))
         if focus:

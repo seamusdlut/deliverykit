@@ -192,3 +192,61 @@ class BatchTests(KitCase):
                 result = self.summary(self.log(message(text=text)))
                 self.assertEqual(set(result['signals']),expected)
                 self.assertNotIn(text,json.dumps(result,ensure_ascii=False))
+
+    def test_exit_130_is_independent_of_test_assertions(self):
+        calls = []
+        for i,(code,output) in enumerate([(0,''),(1,'AssertionError: bad'),(1,'error TS2345:'),
+                                          (1,'ERROR Unknown option: --x'),(1,'[ERROR] fetch failed'),
+                                          (130,''),(1,'exit_code=130'),(None,'')]):
+            calls.extend(self.workflow_call(str(i),'pnpm test',output,code))
+        result = self.summary(self.log(*calls))
+        self.assertEqual(result['test_outcomes'],dict(passed=1,assertion_failed=1,compile_failed=1,
+                         invocation_error=1,fetch_error=1,interrupted=1,unknown=2))
+        self.assertEqual(result['summaries'][0]['workflow']['steps'][5]['status'],'failed')
+        self.assertNotIn('TS2345',str(result))
+
+    def test_interruption_in_completed_item(self):
+        item = dict(type='CommandExecution',command=['pnpm','test'],id='run',
+                    exit_code=130,status='failed',aggregated_output='')
+        event = dict(type='event_msg',payload=dict(type='item_completed',item=item))
+        step = events.aggregate([event])['workflow']['steps'][0]
+        self.assertEqual(step['test_outcome'],'interrupted')
+        self.assertEqual(step['status'],'failed')
+
+    def test_clarification_does_not_prove_correction(self):
+        for text in ('我的意思是这个发送收据的功能是否有必要','我的意思是，报价同时创建预约'):
+            self.assertEqual(events.intent_labels(text),{'补充说明'})
+        self.assertEqual(events.intent_labels('你理解错了，我的意思是保留原订单'),{'明确纠正'})
+        self.assertEqual(events.intent_labels('是不是理解错了？'),set())
+        self.assertEqual(events.intent_labels('如果还是上传失败怎么办？'),set())
+        self.assertEqual(events.intent_labels('你说已修复，但还是报错'),{'结果未生效','承诺后反馈'})
+
+    def test_clarifications_questions_and_separate_sentences(self):
+        for text in ('你理解错了吗？','如果你理解错了，怎么办','我理解错了，继续','你是不是理解错了，解释下'):
+            self.assertNotIn('明确纠正',events.intent_labels(text))
+        self.assertNotIn('承诺后反馈',events.intent_labels('你说已修复登录。另一个页面还是报错'))
+        self.assertNotIn('承诺后反馈',events.intent_labels('你说已修复登录？另一个页面还是报错'))
+        self.assertNotIn('明确纠正',events.intent_labels('你理解错了？'))
+        self.assertIn('结果未生效',events.intent_labels('还是上传失败了。如果还是失败怎么办？'))
+        self.assertIn('明确纠正',events.intent_labels('你理解错了，我说的是订单'))
+
+    def test_feedback_boundaries(self):
+        for text,expected in [
+            ('你理解错了我的意思', {'明确纠正'}),
+            ('你误解了需求，我的意思是保留订单', {'明确纠正'}),
+            ('你理解错了我的意思吗？', set()),
+            ('你理解错了 ？', set()),
+            ('假设还是上传失败怎么办？', set()),
+            ('你说已修复，但还是报错，如果下次还是报错怎么办？', {'结果未生效','承诺后反馈'}),
+            ('如果重新安装应用并且清理缓存之后还是报错怎么办？', set()),
+            ('你说要等到修好了再提交，但现在还是报错', {'结果未生效'}),
+            ('你之前说登录已经修好了，但还是报错', {'结果未生效','承诺后反馈'}),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(events.intent_labels(text),expected)
+
+    def test_interruption_is_not_a_failed_assertion_on_repeat(self):
+        rows = [change('a','x')] + self.workflow_call('t','pnpm test','AssertionError: stale',130)
+        summary = events.aggregate(rows+[change('b','x')])
+        self.assertEqual(summary['repeat_context'],{'unknown_test_result':1})
+        self.assertEqual(summary['coverage']['failure_kinds'],{'interrupted':1})

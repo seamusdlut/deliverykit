@@ -149,3 +149,46 @@ class DeliveryTests(KitCase):
             self.assertIn('commit-push',body)
             self.assertIn('commit push pr',body)
         self.assertIn('project --delivery',(MODE/'playbooks/delivery.md').read_text())
+
+    def test_branch_switch_during_action_check(self):
+        action = dict(action='pr', remote='origin', source='topic', target='dev',
+                      head=self.git('rev-parse','HEAD').strip().decode())
+        result = cli('-c', """
+import sys
+sys.path.insert(0,sys.argv.pop(1))
+import review_scope
+plan = review_scope.delivery_plan
+def switch(*args):
+    result = plan(*args)
+    review_scope.env.local_git('.', 'checkout', '-b', 'other')
+    return result
+review_scope.delivery_plan = switch
+review_scope.main()
+""", ROOT/'tools', 'project', '--delivery', 'pr dev', '--check-action', json.dumps(action),
+                     cwd=self.project, fail=True)
+        self.assertIn(b'branch moved during inspection',result.stderr)
+
+    def test_open_pr_boundary_after_handoff(self):
+        head = self.git('rev-parse','HEAD').strip()
+        if isinstance(head, bytes):
+            head = head.decode()
+        action = dict(action='pr', remote='origin', source='topic', target='dev', head=head)
+        def check(**changes):
+            return self.plan('pr dev', '--check-action', json.dumps({**action, **changes}),
+                             fail=bool(changes))
+        self.assertEqual(check()['delivery']['steps'][-1], 'pr')
+        for name in ('merge', 'auto-merge', 'deploy'):
+            check(action=name)
+        check(action='push')
+        check(source='dev')
+        check(target='base')
+        check(remote='other')
+        check(head='a'*40)
+        check(auto_merge=True)
+        duplicate = '{"action":"merge",' + json.dumps(action)[1:]
+        self.plan('pr dev', '--check-action', duplicate, fail=True)
+        action.update(action='push', target='topic')
+        check()
+        self.plan('commit', '--check-action', json.dumps(action), fail=True)
+        for text in ('CR 全部通过', '按建议修复并更新 PR', '提 CR 合并到 origin/dev'):
+            self.plan(text, '--check-action', json.dumps(action), fail=True)

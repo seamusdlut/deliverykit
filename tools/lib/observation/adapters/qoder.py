@@ -73,15 +73,19 @@ def native_result(event, category, success, target, output):
             votes['process'] = False
             if result.get('processStarted') is False:
                 reason = 'not_started'
+            elif result.get('interrupted') is True or result.get('signal')=='SIGINT':
+                reason = 'interrupted'
         if type(result.get('exitCode')) is int:
             votes['exit_code'] = result['exitCode']==0
+            if not reason and result['exitCode']==130:
+                reason = 'interrupted'
     if False in votes.values():
         source = next(k for k,v in votes.items() if not v)
         detail = result.get('stderr') or (content[0].get('content') if len(content)==1 else output)
         if not reason and type(result.get('exitCode')) is not int:
             reason = diagnostic(category,detail)
         if reason:
-            layer = {'host_mode':'host','not_started':'launch'}.get(reason,'tool')
+            layer = {'host_mode':'host','not_started':'launch','interrupted':'command'}.get(reason,'tool')
         else:
             layer = 'unknown'
             if votes.get('exit_code') is False:

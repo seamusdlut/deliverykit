@@ -163,8 +163,11 @@ def failure_kind(output):
         r'> node (?:\./)?scripts/run-targeted-tests\.mjs(?: [^\r\n]*)?\r?\n',
         text,
     )
-    diagnostic = text[banner.end():].lstrip() if banner else text
-    if diagnostic.startswith('[test:targeted] '):
+    if banner:
+        text = text[banner.end():].lstrip()
+    if re.match(r'(?i)^(?:●\s*)?Unrecognized (?:CLI Parameters?|options?)\b',text):
+        return 'arguments'
+    if text.startswith('[test:targeted] '):
         return 'arguments'
     if re.match(r'(?i)^usage: (?:pytest|py\.test)\b', text):
         lines = text.splitlines()
@@ -173,10 +176,10 @@ def failure_kind(output):
     for kind,pattern in (
             ('arguments', r'(?i)^\s*(?:(?:pytest|py\.test):\s*)?(?:(?:\[error\]|error)\s*:?\s*)?(?:unknown options?|unrecognized arguments?|invalid option)\b'),
             ('fetch', r'(?i)^\s*(?:\[error\]|error|ERR_PNPM_META_FETCH_FAIL|ERR_PNPM_FETCH_\d+)\s+(?:fetch failed|GET .*failed|request to .*failed)'),
+            ('assertion', r'(?m)^[ \t]*(?:(?:E[ \t]+|java\.lang\.|Jest)?AssertionError\b|expect\(received\)\.)'),
             ('environment', r'Cannot find module|ModuleNotFoundError|command not found|ENOENT'),
             ('access', r'EACCES|EPERM|Operation not permitted|Permission denied'),
             ('transient', r'ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENOTFOUND'),
-            ('assertion', r'AssertionError|JestAssertionError'),
             ('compile', r'error TS\d+:|Compilation failed'),
             ('not_ready', r'(?im)^service not ready\b')):
         if re.search(pattern,text):
@@ -332,18 +335,25 @@ class Workflow:
             self.steps.append(step)
         self.pending[ident] = steps
 
-    def result(self, index, ident, success, output):
+    def result(self, index, ident, success, output, *, reason=None):
         for step in self.pending.pop(ident,()):
-            self.finish(step,index,success,output)
+            self.finish(step,index,success,output,reason)
 
-    def finish(self, step, index, success, output):
+    def finish(self, step, index, success, output, reason=None):
         if step.get('_multi') and success is False:
             # A failing cat does not identify the unreadable file.
             success = None
         step.update(result=index,status='ok' if success is True else 'failed' if success is False else 'unknown')
         action = step['action']
-        if action=='test' and success is False:
-            reason = failure_kind(output)
+        if action=='test':
+            if success is not False:
+                step['test_outcome'] = 'passed' if success is True else 'unknown'
+                return
+            reason = reason or failure_kind(output)
+            step['test_outcome'] = {
+                'arguments':'invocation_error', 'fetch':'fetch_error', 'assertion':'assertion_failed',
+                'compile':'compile_failed', 'interrupted':'interrupted',
+            }.get(reason,'unknown')
             if reason=='arguments':
                 step['action']='test_invocation_error'
             elif reason=='fetch':
@@ -383,6 +393,8 @@ class Workflow:
             if not original or original.get('_compound'):
                 continue
             step = original.copy()
+            if step['action']=='test':
+                step.setdefault('test_outcome','unknown')
             if step['action']=='other_skill':
                 step['skill'] = self.labels.name(step['skill'])
             step.pop('_expected',None)

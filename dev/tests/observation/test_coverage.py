@@ -186,3 +186,16 @@ class CoverageTests(KitCase):
         self.assertEqual(report['activity']['repeat_write_targets'],1)
         self.assertEqual(report['coverage']['files']['identical_edits'],1)
         self.assertEqual(report['coverage']['recoveries']['unknown/no_read']['ok'],1)
+
+    def test_native_runner_uses_matched_process_evidence(self):
+        for fields,expected in [
+            (dict(exitCode=1,stderr='error TS2345: private'), 'compile_failed'),
+            (dict(exitCode=130,stderr='AssertionError: stale'), 'interrupted'),
+            (dict(interrupted=True), 'interrupted'),
+            (dict(processStarted=False), 'unknown'),
+        ]:
+            start=call('t','Bash')
+            start['message']['content'][0]['input']['command']='pnpm test'
+            report=events.aggregate([start,result('t',fields,text='AssertionError: stale')])
+            self.assertEqual(report['workflow']['steps'][0]['test_outcome'],expected)
+            self.assertNotIn('private',str(report))

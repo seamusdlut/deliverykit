@@ -299,11 +299,22 @@ class Workflow:
         self.labels = labels or Labels()
         self.pending = {}
         self.steps = []
+        self.compactions = []
+        self.compaction_status = 'not_observed'
+
+    @property
+    def segment(self):
+        return len(self.compactions) + 1
+
+    def compact(self, index):
+        self.compaction_status = 'observed'
+        self.compactions.append(dict(event=index, segment_before=self.segment,
+                                     segment_after=self.segment+1))
 
     def select(self, index, skill):
         step = skill_step(skill,'select')
         if step:
-            self.steps.append(dict(step,event=index,status='selected'))
+            self.steps.append(dict(step,event=index,segment=self.segment,status='selected'))
 
     def call(self, index, ident, name, args):
         found = call_step(name,args)
@@ -311,7 +322,7 @@ class Workflow:
             return
         steps = found if isinstance(found,list) else [found]
         for step in steps:
-            step.update(event=index,status='pending')
+            step.update(event=index,segment=self.segment,status='pending')
             self.steps.append(step)
         self.pending[ident] = steps
 
@@ -386,7 +397,8 @@ class Workflow:
             review = reviews.setdefault(key,dict(snapshot=key[0],candidate=key[1],receipts=[]))
             if 'records_complete' in step:
                 review['receipts'].append(step['result'])
-        result = dict(steps=steps,reviews=list(reviews.values()))
+        result = dict(steps=steps,reviews=list(reviews.values()),
+                      compaction_status=self.compaction_status,compactions=self.compactions)
         skills = skill_events.summarize(s for s in steps if s.get('source')!='unconfirmed')
         if skills:
             result['skills'] = skills

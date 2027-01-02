@@ -18,8 +18,11 @@ def registry():
     catalog = dict(method={},principle={},native=upstream.NATIVE)
     try:
         data = upstream.load()
-        catalog['method'] = {name:(data['sources'][m['source']]['commit'],m['path'],m['sha256'])
-                             for name,m in data['methods'].items()}
+        catalog['method'] = {
+            name: dict(origin=m['source'],
+                       receipt=(data['sources'][m['source']]['commit'],m['path'],m['sha256']))
+            for name,m in data['methods'].items()
+        }
         catalog['principle'] = {key:path for path,row in upstream.principles().items() for key in row[:2]}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
@@ -111,7 +114,7 @@ def resolve(step, output, labels):
         source = registry()[kind][name]
         matched = False
         if kind=='method' and snapshot:
-            matched = upstream.receipt(snapshot,*source) in text
+            matched = upstream.receipt(snapshot,*source['receipt']) in text
             verified |= matched
         header = f'--- {kind} {name} ---' in lines
         if kind!='method':
@@ -149,8 +152,26 @@ def summarize(steps):
         kind = step['action'] if step['action'] in KINDS else 'skill'
         names = step['names'] if kind!='skill' else [step['skill']]
         for name in names:
-            row = rows.setdefault((kind,name),dict(kind=kind,name=name,count=0,via=Counter(),statuses=Counter()))
+            key = (kind,name)
+            if key not in rows:
+                qualified = f'skill:{name}' if kind=='skill' else f'dk:{kind}:{name}'
+                rows[key] = dict(kind=kind,name=name,qualified_name=qualified,
+                                 count=0,via=Counter(),statuses=Counter(),
+                                 segment_counts=Counter(),invocation_segment_counts=Counter())
+                if kind=='method':
+                    rows[key]['origin'] = registry()['method'][name]['origin']
+            row = rows[key]
             row['count'] += 1
             row['via'][step['via']] += 1
-            row['statuses'][step.get('outcomes',{}).get(name,step['status'])] += 1
+            status = step.get('outcomes',{}).get(name,step['status'])
+            row['statuses'][status] += 1
+            if status=='ok':
+                if step['via']=='invoke':
+                    row['invocation_segment_counts'][str(step['segment'])] += 1
+                elif step['via'] in ('read','upstream'):
+                    row['segment_counts'][str(step['segment'])] += 1
+    for row in rows.values():
+        reads = row['segment_counts']
+        row['same_segment_reloads'] = sum(reads.values()) - len(reads)
+        row['cross_segment_reloads'] = max(0,len(reads)-1)
     return list(rows.values())

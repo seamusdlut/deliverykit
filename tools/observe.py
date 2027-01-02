@@ -16,7 +16,7 @@ if __name__ == '__main__':
         parser.add_argument('log',type=Path)
         args = parser.parse_args()
         sid, records, gaps = session(args.log, roots(Path.cwd().resolve(), args.worktree))
-        stats = aggregate(records,gaps,labels=Labels(skill_names=args.skill_names))
+        stats = aggregate(records,gaps,host=sid[0],labels=Labels(skill_names=args.skill_names))
         print(json.dumps(dict(host=sid[0], **stats), ensure_ascii=False))
     except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError, OverflowError, subprocess.SubprocessError):
         sys.exit('不可判定，请在项目根目录指定一份可归属的主日志')

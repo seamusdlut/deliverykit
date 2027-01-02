@@ -56,8 +56,16 @@ observe 在指定主日志内配对，signals 仅在每份日志的指定时间�
 
 读取 KIT 的 gates.md、principles.md 记为 rule，只显示白名单名称。直接读取剧本及技能文件时，按 KIT 根目录、简单 Shell 命令中可展开的 `$KIT` 或已核实的安装链接识别。来源不明的同名记录标 source=unconfirmed。项目 AGENTS.md 和 AGENTS-*.md 只记 project_rule，不输出路径。未确认的同名技能读取只留在时间线，不并入 workflow.skills。来源未确认的记录、项目规约、项目测试 test 和其他技能调用 other_skill 均不进入 KIT 调用统计。外部技能默认用 X1、X2 等报告内编号区分。明确需要查看名称时，对 observe 或 signals 加 `--skill-names`。仅展示符合格式的小写名称，可含命名空间。路径、疑似凭据和无法判定的名称仍用编号。名称可能包含内部信息，分享前请核对。一次调用不代表整个会话采用了某套流程。取消按会话输出的 unverified 和跨会话 unverified_sessions，避免把调查、普通会话或混合任务计为缺步骤。
 
+**上下文压缩与重复读取**
+
+- 查看单会话的 `workflow.compactions` 或多会话的 `summaries[].workflow.compactions`。每个边界保留首个标记的 event、segment_before 和 segment_after。步骤的 segment 按调用发起顺序从 1 编号，跨段返回的结果仍与原调用配对。signals 仅对窗口内有时间的事件分段。段号仅在该会话的本次分析范围内有效。
+- `workflow.compaction_status` 为 observed 表示看到 Codex 压缩标记，not_observed 表示未看到，unsupported 表示暂不支持该宿主（Qoder）。无法据此断言会话没有压缩。按事件身份去重后，相邻的 compacted 与已完成的 ContextCompaction 按一对一归并，顺序不限，忽略不产生观测行的元数据。缺少共同标识时可能误合或漏合。摘要不计作输入，压缩不计作 KIT 调用。
+- `workflow.skills[].segment_counts` 按段统计成功读取（read、upstream，批量逐项判断）。每段首次之后的成功读取计入 same_segment_reloads，先前段已成功读取的资源在新段首次成功读取计入 cross_segment_reloads。成功调用单列 invocation_segment_counts。选择、失败、跳过、未知和待回执不计入读取。跨段重复只表示观测顺序，无法证明压缩导致重读或造成浪费。
+
 **如何判断是否读取过技能**
 
+- 复盘时用 `workflow.skills[].qualified_name` 区分同名资源。技能用 `skill:<名称>`，方法片段、原则和原生入口分别用 `dk:method:<名称>`、`dk:principle:<名称>`、`dk:native:<名称>`。外部技能默认显示为 `skill:X1` 等，编号只在本次报告内有效。
+- 只有方法片段带 `origin`，取自生成报告时本地 `upstream.lock` 的方法来源。例如 `dk:method:brainstorming` 的来源是 `superpowers`。这条记录不能证明调用过 `skill:brainstorming`。复盘历史会话时需另查快照和回执确认当时版本。
 - `kind=skill` 时，select 表示显式选择，invoke 表示调用技能工具，read 表示读取对应的 SKILL.md。一次选择后再读取会出现两条记录。selected 不能证明已读取，读取成功也不能证明完整阅读或实际遵循。一次 cat 读取多个文件时，命令失败并不能证明哪个文件读取失败，逐项标为 unknown。
 - `via=upstream` 按 method、principle、native 分开统计，只展示本地目录已登记的名称。一次批量命令在时间线上保留一条步骤，在 names 和 outcomes 里逐项核对。单条命令用退出状态，带 `--seen` 的成功请求若输出为空则标 skipped。帮助命令不计入读取。复合脚本只计能匹配读取回执或标题的条目。同一脚本多次请求同一项时，共享输出无法确认各次归属，省略该项。脚本输出被管道消费时，回执只能证明脚本取到了内容。
 - 版本只关联成功校验的明确快照或与本地锁定来源、内容摘要匹配的方法回执。不要按附近的快照猜测。未识别的自动注入、旧版方法或复杂命令可能漏记。跨会话查 `summaries[].workflow.skills`，按步骤的 event、result 定位顺序和失败原因。

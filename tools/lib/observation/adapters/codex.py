@@ -87,12 +87,16 @@ def normalize(event):
         category = item.get('type')
         if category=='UserMessage':
             return user_rows(item['content'])
-        if category in ('Reasoning','AgentMessage','ContextCompaction'):
+        if category=='ContextCompaction':
+            return [('compaction','item')]
+        if category in ('Reasoning','AgentMessage'):
             return []
         if category in ('CommandExecution','FileChange'):
             return item_rows(item,True)
         return [('gap',)]
-    if (kind in ('token_usage_record','world_state','compacted') or
+    if kind=='compacted':
+        return [('compaction','record')]
+    if (kind in ('token_usage_record','world_state') or
             (kind=='event_msg' and typ in ('token_count','thread_settings_applied','raw_response_completed')) or
             (kind=='response_item' and typ in ('reasoning','message','additional_tools'))):
         return []

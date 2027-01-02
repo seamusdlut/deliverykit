@@ -234,10 +234,15 @@ def normalized(event):
         return [('gap',)]
 
 
-def aggregate(records, gaps=0, *, indices=None, labels=None):
+def aggregate(records, gaps=0, *, indices=None, labels=None, host=None):
     flow = workflow.Workflow(labels)
+    if host is None and isinstance(records,list) and records:
+        host = records[0].get('_host')
+    if host=='qoder':
+        flow.compaction_status = 'unsupported'
     counts = Counter()
     pending, completed, seen = {}, set(), set()
+    previous_marker = None
     end = 'unknown'
     evidence = Activity()
     activity = evidence.counts
@@ -256,6 +261,15 @@ def aggregate(records, gaps=0, *, indices=None, labels=None):
             last = when if last is None else max(last,when)
         for row in normalized(event):
             kind = row[0]
+            if kind=='compaction':
+                # Pair consecutive alternate representations once, without reading summaries.
+                if previous_marker and previous_marker != row[1]:
+                    previous_marker = None
+                else:
+                    flow.compact(index)
+                    previous_marker = row[1]
+                continue
+            previous_marker = None
             if kind in ('start','input'):
                 counts['inputs'] += int(kind == 'input')
                 end = 'unknown'
@@ -400,7 +414,7 @@ def signals(paths, project, start, now, *, semantic=False, focus=None, limit=24,
         if not timed:
             continue
         ref = f'S{number}'
-        stats = aggregate((e for _,_,e in timed),indices=(i for i,_,_ in timed),labels=labels)
+        stats = aggregate((e for _,_,e in timed),indices=(i for i,_,_ in timed),labels=labels,host=sid[0])
         summaries.append(dict(ref=ref,host=sid[0],events=len(timed),observed=stats['observed'],
                               activity=stats['activity'],retries=stats['retries'], retry_reasons=stats['retry_reasons'],
                               repeat_context=stats['repeat_context'],pending=stats['pending'],gaps=stats['gaps'],

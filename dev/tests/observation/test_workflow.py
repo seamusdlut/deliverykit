@@ -91,7 +91,7 @@ class ObservationWorkflowTests(KitCase):
                                                 actions=dict(skill=1,playbook=1),snapshots={},
                                                 outcomes=dict(skill=dict(ok=1),playbook=dict(ok=1))))
         plain,external,combined = result['summaries']
-        self.assertEqual(plain['workflow'],dict(steps=[],reviews=[]))
+        self.assertEqual(plain['workflow'],dict(steps=[],reviews=[],compactions=[],compaction_status='not_observed'))
         self.assertEqual(external['activity']['calls'],2)
         steps = combined['workflow']['steps']
         self.assertEqual([s['action'] for s in steps],['test','skill','playbook','other_skill','test'])
@@ -110,9 +110,12 @@ class ObservationWorkflowTests(KitCase):
         private=json.loads(cli(OBS,log,cwd=self.project).stdout)['workflow']
         self.assertNotIn('team:lint',str(private))
         self.assertEqual(private['skills'][0]['name'],'X1')
+        self.assertEqual(private['skills'][0]['qualified_name'],'skill:X1')
         flow=json.loads(cli(OBS,'--skill-names',log,cwd=self.project).stdout)['workflow']
         self.assertEqual([s['via'] for s in flow['steps']],['select','read','invoke','read'])
         self.assertEqual(flow['skills'][0],dict(kind='skill',name='team:lint',count=3,
+                         qualified_name='skill:team:lint',segment_counts={'1':1},invocation_segment_counts={},
+                         same_segment_reloads=0,cross_segment_reloads=0,
                          via=dict(select=1,read=1,invoke=1),statuses=dict(selected=1,ok=1,failed=1)))
         self.assertEqual(flow['skills'][1]['name'],'delivery-mode')
         rows=self.native_log()
@@ -123,7 +126,23 @@ class ObservationWorkflowTests(KitCase):
         q.write_text('\n'.join(map(json.dumps,rows)))
         stats=json.loads(cli(SIG,'--skill-names',q,cwd=self.project).stdout)
         self.assertEqual(stats['workflow']['sessions_with_kit_evidence'],0)
-        self.assertEqual(stats['summaries'][0]['workflow']['skills'][0]['via'],dict(read=1,invoke=1))
+        flow = stats['summaries'][0]['workflow']
+        self.assertEqual(flow['compaction_status'],'unsupported')
+        self.assertEqual(flow['skills'][0]['via'],dict(read=1,invoke=1))
+        self.assertEqual(flow['skills'][0]['same_segment_reloads'],0)
+
+    def test_same_name_method_and_skill(self):
+        log=self.log(*self.workflow_call('fragment','python3 tools/upstream.py method brainstorming',
+                                         '--- method brainstorming ---'),
+                     *self.workflow_call('original','cat /private/skills/brainstorming/SKILL.md',''))
+        flow=json.loads(cli(OBS,'--skill-names',log,cwd=self.project).stdout)['workflow']
+        method,skill=flow['skills']
+        self.assertEqual(method['name'],skill['name'])
+        self.assertEqual(method['qualified_name'],'dk:method:brainstorming')
+        self.assertEqual(method['origin'],'superpowers')
+        self.assertEqual(skill['qualified_name'],'skill:brainstorming')
+        self.assertNotIn('origin',skill)
+        self.assertEqual((method['count'],skill['count']),(1,1))
 
     def test_upstream_skills(self):
         snap=u.snapshot()
@@ -141,8 +160,11 @@ class ObservationWorkflowTests(KitCase):
         self.assertNotIn(snap,str(flow))
         self.assertEqual([s['name'] for s in flow['skills']],['code-review','blast-radius','boundary','automate-me'])
         self.assertEqual(flow['skills'][0]['statuses'],dict(ok=1,skipped=1))
+        self.assertEqual(flow['skills'][0]['segment_counts'],{'1':1})
         self.assertEqual(flow['skills'][2]['statuses'],dict(failed=1))
         self.assertEqual(flow['skills'][3]['statuses'],dict(pending=1))
+        self.assertEqual(flow['skills'][2]['qualified_name'],'dk:principle:boundary')
+        self.assertEqual(flow['skills'][3]['qualified_name'],'dk:native:automate-me')
         self.assertEqual(flow['steps'][0]['snapshot'],'V1')
         partial=command.replace(' --expect',' --seen '+result.stderr.decode().splitlines()[0]+' --expect')
         second=cli(UP,*method.split(),'--expect',snap,'--seen',result.stderr.decode().splitlines()[0])

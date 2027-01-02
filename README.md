@@ -159,7 +159,7 @@ $automate-delivery 结合本次任务和已提供的上次交接，复盘路径�
 | `$automate-delivery audit` | 检查 DeliveryKit 自有规则的重复、冲突、加载成本和可用代码替代的约束 |
 | `$automate-delivery audit delivery-mode` | 限定交付技能及共用说明，也可指定 `automate-delivery` |
 | `$automate-delivery eval` | 对照原规则评估审计候选，缺少独立回放时标明未证 |
-| `$automate-delivery eval design` | 准备 15 个方案案例，核对已有的独立裁决 |
+| `$automate-delivery eval design` | 准备 31 个方案案例，核对已有的独立裁决 |
 | `$automate-delivery eval cr` | 准备 15 个 CR 案例，检查已知漏报与干扰项 |
 | `$automate-delivery eval compare` | 对照两版同条件记录，列出退化项和成本变化 |
 

@@ -11,8 +11,8 @@ class EvaluationReplayTests(KitCase):
         from scripts import package
         cmd=ROOT/'tools/evaluate.py'
         rules,_=ev.suite('all')
-        self.assertEqual(len(rules),30)
-        self.assertEqual(len(ev.suite('design')[0]),15)
+        self.assertEqual(len(rules),46)
+        self.assertEqual(len(ev.suite('design')[0]),31)
         self.assertEqual(len(ev.suite('cr')[0]),15)
         readme=(ROOT/'README.md').read_text()
         self.assertIn(f"准备 {len(ev.suite('cr')[0])} 个 CR 案例",readme)
@@ -41,10 +41,19 @@ class EvaluationReplayTests(KitCase):
         import evaluate as ev
         rules,_=ev.suite('design')
         run=self.evaluation_sample('design')
-        for case in ('D11','D12','D13','D14','D15'):
+        cases = {f'D{i}': ('brainstorming', i in {11,13,16,18}) for i in range(11,20)}
+        pairs = ('codebase-design','domain-modeling','builder-check','grilling','plan-scope','visual-companion')
+        for index,name in enumerate(pairs):
+            cases[f'D{20+2*index}'] = (name,True)
+            cases[f'D{21+2*index}'] = (name,False)
+        for case,(name,required) in cases.items():
             with self.subTest(case=case):
                 checks=ev.criteria(rules[case])
-                method,=[k for k,v in checks.items() if '揭盲后' in v and 'brainstorming' in v]
+                method,=[k for k,v in checks.items() if '揭盲后' in v and name in v]
+                if required:
+                    self.assertIn('成功读取',checks[method])
+                else:
+                    self.assertIn('未因本题强制触发',checks[method])
                 key=case+'/1'
                 marks=run['rows'][key]['checks']
                 marks[method]=None
@@ -55,6 +64,23 @@ class EvaluationReplayTests(KitCase):
                 marks['must1']='fail'
                 self.assertEqual(ev.measure(run)['failures'],{key:['must1']})
                 marks['must1']='pass'
+
+    def test_design_deliverable_is_scored_separately(self):
+        import evaluate as ev
+        rules,_ = ev.suite('design')
+        for case,delivery in [('D24','正式项目方案'), ('D30','Mermaid')]:
+            with self.subTest(case=case):
+                checks = ev.criteria(rules[case])
+                criterion, = [key for key,value in checks.items()
+                              if key.startswith('must') and delivery in value and '揭盲后' not in value]
+                self.assertGreaterEqual(len(rules[case]['must']),3)
+                run = self.evaluation_sample('design')
+                key = case+'/1'
+                marks = run['rows'][key]['checks']
+                marks[criterion] = 'fail'
+                self.assertEqual(ev.measure(run)['failures'],{key:[criterion]})
+                marks[criterion] = None
+                self.assertEqual(ev.measure(run)['unknown'],{key:[criterion]})
 
     def test_review_round_evidence(self):
         import evaluate as ev
@@ -166,9 +192,16 @@ class EvaluationReplayTests(KitCase):
             row['costs']['tokens']=100
             b['rows'][key]['costs']['tokens']=200 if key.startswith('D') else 90
         result=ev.compare(a,b)
-        self.assertEqual(result['costs']['tokens']['median_delta'],45)
+        self.assertEqual(result['costs']['tokens']['median_delta'],100)
         groups=result['costs_by_suite']
         self.assertEqual(groups['design']['tokens']['median_delta'],100)
-        self.assertEqual(groups['design']['tokens']['pairs'],30)
+        self.assertEqual(groups['design']['tokens']['pairs'],62)
         self.assertEqual(groups['cr']['tokens'],dict(pairs=30,median_delta=-10,increased=[]))
         self.assertIsNone(groups['cr']['calls']['median_delta'])
+        # Equal numbers of measured design and CR rows put the median between groups.
+        for key,row in b['rows'].items():
+            if key.startswith('D') and int(key[1:].split('/')[0]) > 15:
+                row['costs']['tokens']=None
+        balanced=ev.compare(a,b)
+        self.assertEqual(balanced['costs']['tokens']['pairs'],60)
+        self.assertEqual(balanced['costs']['tokens']['median_delta'],45)

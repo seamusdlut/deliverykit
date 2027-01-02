@@ -59,6 +59,38 @@ class UpstreamGuidesTests(KitCase):
         for term in ('仅支持聚合统计','--semantic','--focus','--skill-names','--since-update','1–45'):
             self.assertIn(term,limits)
 
+    def test_exploration_routing(self):
+        entry = (MODE/'SKILL.md').read_text()
+        section = entry.split('## 何时展开目标探索',1)[1].split('## ',1)[0]
+        for signal in ('新功能','新组件','改变已有行为','新方案','新计划','新机制','仅调研','已有决定'):
+            self.assertIn(signal,section)
+        self.assertIn(('方法','brainstorming'),reading_references(section,reference_names()))
+        for book in ('design','implement'):
+            body = (MODE/'playbooks'/(book+'.md')).read_text()
+            self.assertIn('../SKILL.md#何时展开目标探索',body)
+            self.assertNotIn('读方法 `brainstorming`',body)
+
+    def test_design_method_routes(self):
+        books = MODE/'playbooks'
+        names = reference_names()
+        routes = {
+            'playbooks/design': ('grilling','builder-check','visual-companion','plan-scope'),
+            'playbooks/implement': ('plan-scope',),
+            'standards/design/domain-derivation': ('domain-modeling',),
+            'standards/design/architecture': ('codebase-design',),
+        }
+        for path,methods in routes.items():
+            refs = reading_references((MODE/(path+'.md')).read_text(),names)
+            for method in methods:
+                self.assertIn(('方法',method),refs)
+        for book in ('design','implement','review-design'):
+            body = (books/(book+'.md')).read_text()
+            self.assertIn('domain-derivation.md#何时核对领域概念',body)
+        design = (books/'design.md').read_text()
+        self.assertLess(design.index('读方法 `builder-check`'),design.index('按 G1 停止'))
+        self.assertIn('design.md#何时挑战方案',(books/'review-design.md').read_text())
+        self.assertIn('design.md#何时使用图示',(books/'investigate.md').read_text())
+
     def test_44_loading(self):
         entry=(MODE/'SKILL.md').read_text()
         self.assertNotIn('首次实质输出前读方法 `unslop`',entry)
